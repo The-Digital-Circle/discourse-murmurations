@@ -1,0 +1,90 @@
+/* Frontend styles for Murmurations map markers */
+
+/* Smooth scaling on hover for both image-based and div-based markers */
+.leaflet-marker-icon.dm-marker-icon,
+.dm-div-icon {
+  transition: transform 120ms ease, filter 120ms ease;
+  transform-origin: 50% 100%; /* scale from the bottom (pin tip) */
+}
+
+.leaflet-marker-icon.dm-marker-icon:hover,
+.dm-div-icon:hover {
+  transform: scale(1.10);
+  z-index: 9999 !important;
+  filter: drop-shadow(0 4px 8px rgba(0,0,0,0.18));
+}
+
+/* Improve hit area so hover is easier on small markers */
+.dm-div-icon {
+  display: inline-block;
+  pointer-events: auto;
+}
+
+/* Cluster marker styling */
+.dm-cluster-icon {
+  /* Ensure the divIcon box is centered around the anchor */
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.dm-cluster-icon .dm-cluster-count {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  /* Use the same green gradient as the marker for visual consistency */
+  background: linear-gradient(180deg, #66bb6a 0%, #2e7d32 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+  line-height: 1;
+}
+
+/* Remove the default focus/outline that browsers draw (e.g. when Alt is pressed) around
+   marker icons. Keep interactions via hover/aria intact but avoid the ugly black box. */
+.leaflet-marker-icon:focus,
+.leaflet-marker-icon:focus-visible,
+.dm-div-icon:focus,
+.dm-div-icon:focus-visible,
+.dm-div-icon svg:focus,
+.dm-div-icon img:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Blink/WebKit-specific rendering hints (conservative) to reduce subpixel seams and
+   encourage GPU compositing in Chrome/Blink without impacting Firefox.
+   Matches Blink/WebKit engines via a WebKit media-query hack. */
+@media screen and (-webkit-min-device-pixel-ratio:0) {
+  .leaflet-container,
+  .leaflet-container .leaflet-pane,
+  .leaflet-container .leaflet-layer,
+  .leaflet-container .leaflet-tile-pane {
+    -webkit-transform: translateZ(0);
+            transform: translateZ(0);
+    -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+    will-change: transform;
+  }
+
+  .leaflet-container img,
+  .leaflet-tile {
+    /* Prefer crisper sampling in Blink; keep conservative set to avoid Firefox regressions */
+    image-rendering: -webkit-optimize-contrast;
+    image-rendering: crisp-edges;
+    -webkit-transform: translateZ(0);
+            transform: translateZ(0);
+    backface-visibility: hidden;
+    will-change: transform;
+    /* Transparent background so we don't introduce visible boxes behind tiles */
+    background-color: transparent;
+  }
+}
+

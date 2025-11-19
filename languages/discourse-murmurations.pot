@@ -1,0 +1,2 @@
+# Translation template for Discourse Murmurations plugin
+# This file is used to generate .po files for different languages

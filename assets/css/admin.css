@@ -1,0 +1,136 @@
+/* Discourse Murmurations Admin Styles */
+
+#discourse-murmurations-admin {
+    max-width: 1200px;
+}
+
+.dm-tabs {
+    margin-bottom: 20px;
+    border-bottom: 1px solid #ccc;
+}
+
+.dm-tab-button {
+    background: #f1f1f1;
+    border: 1px solid #ccc;
+    border-bottom: none;
+    padding: 10px 20px;
+    cursor: pointer;
+    margin-right: 5px;
+    border-radius: 5px 5px 0 0;
+}
+
+.dm-tab-button.active {
+    background: #fff;
+    border-bottom: 1px solid #fff;
+    margin-bottom: -1px;
+}
+
+.dm-actions {
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid #ccc;
+}
+
+.dm-actions .button {
+    margin-right: 10px;
+}
+
+#dm-status {
+    margin-top: 20px;
+}
+
+#dm-stats {
+    margin-top: 20px;
+    background: #f9f9f9;
+    padding: 15px;
+    border: 1px solid #e5e5e5;
+    border-radius: 5px;
+}
+
+.dm-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 15px;
+    margin-top: 10px;
+}
+
+.dm-stat-item {
+    background: #fff;
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: 3px;
+    text-align: center;
+}
+
+.dm-stat-value {
+    font-size: 24px;
+    font-weight: bold;
+    color: #007cba;
+    display: block;
+}
+
+.dm-stat-label {
+    font-size: 12px;
+    color: #666;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+/* Hide all settings sections by default */
+.form-table {
+    display: none;
+}
+
+/* Show active tab section */
+.dm-tab-discourse .form-table:nth-of-type(1),
+.dm-tab-filtering .form-table:nth-of-type(2),
+.dm-tab-geocoding .form-table:nth-of-type(3),
+.dm-tab-output .form-table:nth-of-type(4),
+.dm-tab-scheduling .form-table:nth-of-type(5) {
+    display: table;
+}
+
+/* Loading spinner */
+.dm-loading {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border: 2px solid #f3f3f3;
+    border-top: 2px solid #007cba;
+    border-radius: 50%;
+    animation: dm-spin 1s linear infinite;
+    margin-right: 8px;
+}
+
+@keyframes dm-spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+/* Status messages */
+.dm-status-success {
+    background: #d4edda;
+    border: 1px solid #c3e6cb;
+    color: #155724;
+    padding: 10px;
+    border-radius: 5px;
+    margin: 10px 0;
+}
+
+.dm-status-error {
+    background: #f8d7da;
+    border: 1px solid #f5c6cb;
+    color: #721c24;
+    padding: 10px;
+    border-radius: 5px;
+    margin: 10px 0;
+}
+
+.dm-status-info {
+    background: #d1ecf1;
+    border: 1px solid #bee5eb;
+    color: #0c5460;
+    padding: 10px;
+    border-radius: 5px;
+    margin: 10px 0;
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Simple, friendly SVG marker designed for map popups -->
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="96" viewBox="0 0 72 96" aria-hidden="true">
+  <defs>
+    <!-- green gradient instead of red -->
+    <linearGradient id="g" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0%" stop-color="#66bb6a"/>
+      <stop offset="100%" stop-color="#2e7d32"/>
+    </linearGradient>
+    <filter id="s" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <!-- pin body -->
+  <g filter="url(#s)">
+    <path d="M36 0C22 0 10 12 10 26c0 18 22 46 26 52 4-6 26-34 26-52C62 12 50 0 36 0z" fill="url(#g)"/>
+    <!-- even larger white plate for avatar; small colored border -->
+    <circle cx="36" cy="26" r="18" fill="#fff" opacity="0.95"/>
+    <circle cx="36" cy="26" r="14" fill="#338a3e"/>
+  </g>
+</svg>

@@ -4,26 +4,7 @@
     max-width: 1200px;
 }
 
-.dm-tabs {
-    margin-bottom: 20px;
-    border-bottom: 1px solid #ccc;
-}
-
-.dm-tab-button {
-    background: #f1f1f1;
-    border: 1px solid #ccc;
-    border-bottom: none;
-    padding: 10px 20px;
-    cursor: pointer;
-    margin-right: 5px;
-    border-radius: 5px 5px 0 0;
-}
-
-.dm-tab-button.active {
-    background: #fff;
-    border-bottom: 1px solid #fff;
-    margin-bottom: -1px;
-}
+/* Tabs removed: show all settings sections on one page */
 
 .dm-actions {
     margin-top: 20px;
@@ -76,19 +57,12 @@
     letter-spacing: 0.5px;
 }
 
-/* Hide all settings sections by default */
-.form-table {
-    display: none;
-}
-
-/* Show active tab section */
-.dm-tab-discourse .form-table:nth-of-type(1),
-.dm-tab-filtering .form-table:nth-of-type(2),
-.dm-tab-geocoding .form-table:nth-of-type(3),
-.dm-tab-output .form-table:nth-of-type(4),
-.dm-tab-scheduling .form-table:nth-of-type(5) {
-    display: table;
-}
+/* Keep the admin form visible and avoid clobbering global admin styles.
+    Use minimal, non-!important rules scoped to the plugin container. */
+#discourse-murmurations-admin .form-table { display: table; width: 100%; }
+#discourse-murmurations-admin .form-table th,
+#discourse-murmurations-admin .form-table td { vertical-align: top; padding: 8px 10px; }
+#discourse-murmurations-admin .dm-color-field { display: inline-block; }
 
 /* Loading spinner */
 .dm-loading {

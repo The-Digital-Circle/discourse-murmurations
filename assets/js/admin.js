@@ -6,30 +6,19 @@
     'use strict';
 
     $(document).ready(function() {
-        initTabs();
         initActions();
         initShortcode();
         loadStats();
+        // initialize WP color picker for any color fields
+        if ($.fn.wpColorPicker) {
+            $('.dm-color-field').wpColorPicker();
+        }
     });
 
     /**
      * Initialize tab functionality
      */
-    function initTabs() {
-        $('.dm-tab-button').on('click', function() {
-            var tab = $(this).data('tab');
-
-            // Update active tab button
-            $('.dm-tab-button').removeClass('active');
-            $(this).addClass('active');
-
-            // Show corresponding settings section
-            $('#discourse-murmurations-admin form').removeClass().addClass('dm-tab-' + tab);
-        });
-
-        // Set default active tab
-        $('.dm-tab-button').first().trigger('click');
-    }
+    // Tabs removed — all sections are visible on the page.
 
     /**
      * Initialize action buttons

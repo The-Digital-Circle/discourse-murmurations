@@ -20,6 +20,10 @@ class DiscourseMurmurations_Admin_Settings {
     private $option_name = 'discourse_murmurations_settings';
 
     /**
+     * (no-op) reserved
+     */
+
+    /**
      * Constructor
      */
     public function __construct() {
@@ -53,6 +57,13 @@ class DiscourseMurmurations_Admin_Settings {
      * Register settings
      */
     public function register_settings() {
+        // Some admin entry points (notably admin-ajax) do not load the full
+        // admin include files where functions like add_settings_section() live.
+        // Avoid registering settings during AJAX requests to prevent fatal
+        // "undefined function" errors in those contexts.
+        if (defined('DOING_AJAX') && DOING_AJAX) {
+            return;
+        }
         register_setting(
             $this->option_name,
             $this->option_name,
@@ -172,6 +183,22 @@ class DiscourseMurmurations_Admin_Settings {
             'geocoding_settings'
         );
 
+        // Appearance Settings Section
+        add_settings_section(
+            'appearance_settings',
+            __('Appearance', 'discourse-murmurations'),
+            array($this, 'appearance_settings_section_callback'),
+            $this->settings_page
+        );
+
+        add_settings_field(
+            'accent_color',
+            __('Accent Color', 'discourse-murmurations'),
+            array($this, 'accent_color_callback'),
+            $this->settings_page,
+            'appearance_settings'
+        );
+
         // Output Settings Section
         add_settings_section(
             'output_settings',
@@ -187,6 +214,8 @@ class DiscourseMurmurations_Admin_Settings {
             $this->settings_page,
             'output_settings'
         );
+
+        
 
         add_settings_field(
             'murmurations_description',
@@ -227,6 +256,8 @@ class DiscourseMurmurations_Admin_Settings {
             $this->settings_page,
             'scheduling_settings'
         );
+
+        // registered via admin_init
     }
 
     /**
@@ -252,6 +283,9 @@ class DiscourseMurmurations_Admin_Settings {
         // Geocoding settings
         $sanitized['geocoding_rate_limit'] = floatval($input['geocoding_rate_limit'] ?? 1.0);
         $sanitized['geocoding_cache_ttl_days'] = absint($input['geocoding_cache_ttl_days'] ?? 180);
+
+    // Appearance
+    $sanitized['accent_color'] = sanitize_hex_color($input['accent_color'] ?? '#66bb6a');
 
         // Output settings
         $sanitized['murmurations_title'] = sanitize_text_field($input['murmurations_title'] ?? '');
@@ -280,21 +314,95 @@ class DiscourseMurmurations_Admin_Settings {
             <?php settings_errors(); ?>
 
             <div id="discourse-murmurations-admin">
-                <div class="dm-tabs">
-                    <button class="dm-tab-button active" data-tab="discourse"><?php _e('Discourse', 'discourse-murmurations'); ?></button>
-                    <button class="dm-tab-button" data-tab="filtering"><?php _e('Filtering', 'discourse-murmurations'); ?></button>
-                    <button class="dm-tab-button" data-tab="geocoding"><?php _e('Geocoding', 'discourse-murmurations'); ?></button>
-                    <button class="dm-tab-button" data-tab="output"><?php _e('Output', 'discourse-murmurations'); ?></button>
-                    <button class="dm-tab-button" data-tab="scheduling"><?php _e('Scheduling', 'discourse-murmurations'); ?></button>
-                </div>
+                <!-- Tabs removed: show all settings sections on one page for simplicity -->
 
-                <form method="post" action="options.php">
-                    <?php
-                    settings_fields($this->option_name);
-                    do_settings_sections($this->settings_page);
-                    submit_button();
-                    ?>
+                <?php
+                // (Debug output removed)
+                ?>
+                <?php
+                // Manual settings form: render and save settings directly instead of relying
+                // on the WP settings API rendering. This is a simpler, reliable fallback
+                // that avoids mismatches between registration and rendering timing.
+
+                // Handle form submission
+                if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dm_manual_save'])) {
+                    if (!current_user_can('manage_options')) {
+                        wp_die(__('You do not have sufficient permissions to perform this action.'));
+                    }
+
+                    check_admin_referer('discourse_murmurations_save', 'discourse_murmurations_nonce');
+
+                    $posted = $_POST[$this->option_name] ?? array();
+                    $san = $this->sanitize_settings($posted);
+                    update_option($this->option_name, $san);
+
+                    echo '<div class="updated"><p>' . __('Settings saved.', 'discourse-murmurations') . '</p></div>';
+                }
+
+                // Load current options for display
+                $options = get_option($this->option_name, array());
+                // Render manual form
+                // Inline CSS removed from here; styles are added via wp_add_inline_style() in enqueue_scripts().
+                ?>
+                <?php
+                // Capture the manual form output so we can log and inspect it when troubleshooting.
+                ob_start();
+                ?>
+                <form method="post" action="">
+                    <?php wp_nonce_field('discourse_murmurations_save', 'discourse_murmurations_nonce'); ?>
+
+                    <h2><?php _e('Discourse Configuration', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Base URL', 'discourse-murmurations'), array($this, 'discourse_base_url_callback')); ?>
+                        <?php $this->render_field_row(__('API Key', 'discourse-murmurations'), array($this, 'discourse_api_key_callback')); ?>
+                        <?php $this->render_field_row(__('API Username', 'discourse-murmurations'), array($this, 'discourse_api_username_callback')); ?>
+                    </table>
+
+                    <h2><?php _e('User Filtering', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Minimum Posts', 'discourse-murmurations'), array($this, 'min_posts_callback')); ?>
+                        <?php $this->render_field_row(__('Exclude Inactive (Days)', 'discourse-murmurations'), array($this, 'exclude_inactive_days_callback')); ?>
+                        <?php $this->render_field_row(__('Require Location', 'discourse-murmurations'), array($this, 'require_location_callback')); ?>
+                        <?php $this->render_field_row(__('Required Badge Slug', 'discourse-murmurations'), array($this, 'required_badge_slug_callback')); ?>
+                        <?php $this->render_field_row(__('Required User Field Key', 'discourse-murmurations'), array($this, 'required_user_field_key_callback')); ?>
+                        <?php $this->render_field_row(__('Required User Field Value (optional)', 'discourse-murmurations'), array($this, 'required_user_field_value_callback')); ?>
+                    </table>
+
+                    <h2><?php _e('Geocoding Configuration', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Rate Limit (requests/sec)', 'discourse-murmurations'), array($this, 'geocoding_rate_limit_callback')); ?>
+                        <?php $this->render_field_row(__('Cache TTL (days)', 'discourse-murmurations'), array($this, 'geocoding_cache_ttl_days_callback')); ?>
+                    </table>
+
+                    <h2><?php _e('Appearance', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Accent Color', 'discourse-murmurations'), array($this, 'accent_color_callback')); ?>
+                        
+                    </table>
+
+                    <h2><?php _e('Output Configuration', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Map Title', 'discourse-murmurations'), array($this, 'murmurations_title_callback')); ?>
+                        <?php $this->render_field_row(__('Map Description', 'discourse-murmurations'), array($this, 'murmurations_description_callback')); ?>
+                        <?php $this->render_field_row(__('Pretty Print JSON', 'discourse-murmurations'), array($this, 'pretty_print_callback')); ?>
+                    </table>
+
+                    <h2><?php _e('Update Scheduling', 'discourse-murmurations'); ?></h2>
+                    <table class="form-table">
+                        <?php $this->render_field_row(__('Update Interval (hours)', 'discourse-murmurations'), array($this, 'update_interval_hours_callback')); ?>
+                        <?php $this->render_field_row(__('API Request Delay (seconds)', 'discourse-murmurations'), array($this, 'user_list_delay_callback')); ?>
+                    </table>
+
+                    <p class="submit">
+                        <input type="hidden" name="dm_manual_save" value="1" />
+                        <?php submit_button(); ?>
+                    </p>
                 </form>
+                <?php
+                $form_html = ob_get_clean();
+                // Output the manual form HTML (debug logging removed)
+                echo $form_html;
+                ?>
 
                 <div class="dm-actions">
                     <button id="test-connection" class="button"><?php _e('Test Connection', 'discourse-murmurations'); ?></button>
@@ -346,10 +454,14 @@ class DiscourseMurmurations_Admin_Settings {
             return;
         }
 
+        // Ensure WP color picker is available for color fields
+        wp_enqueue_script('wp-color-picker');
+        wp_enqueue_style('wp-color-picker');
+
         wp_enqueue_script(
             'discourse-murmurations-admin',
             DISCOURSE_MURMURATIONS_PLUGIN_URL . 'assets/js/admin.js',
-            array('jquery'),
+            array('jquery','wp-color-picker'),
             DISCOURSE_MURMURATIONS_VERSION,
             true
         );
@@ -361,10 +473,44 @@ class DiscourseMurmurations_Admin_Settings {
             DISCOURSE_MURMURATIONS_VERSION
         );
 
+        // Add a small, targeted inline stylesheet to ensure our .form-table inside
+        // the plugin admin container renders as expected even if other admin/theme
+        // rules interfere. This is more reliable than echoing a <style> block while
+        // rendering the page and keeps styles scoped to our admin page.
+        $inline_css = "#discourse-murmurations-admin .form-table{display:table}#discourse-murmurations-admin .form-table tr{display:table-row}#discourse-murmurations-admin .form-table th,#discourse-murmurations-admin .form-table td{display:table-cell}.dm-color-field{display:inline-block}";
+        wp_add_inline_style('discourse-murmurations-admin', $inline_css);
+
         wp_localize_script('discourse-murmurations-admin', 'dm_ajax', array(
             'ajax_url' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce('discourse_murmurations_admin'),
         ));
+    }
+
+    /**
+     * Appearance section callback
+     */
+    public function appearance_settings_section_callback() {
+        echo '<p>' . __('Customize the visual appearance of the map (colors, badges, etc.).', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Accent color field callback
+     */
+    public function accent_color_callback() {
+        $options = get_option($this->option_name);
+        $value = $options['accent_color'] ?? '#66bb6a';
+        echo '<input type="text" name="' . $this->option_name . '[accent_color]" value="' . esc_attr($value) . '" class="dm-color-field" data-default-color="#66bb6a">';
+        echo '<p class="description">' . __('Primary accent color used for cluster badges and action buttons.', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Helper to render a table row for a field by calling its callback and capturing output
+     */
+    private function render_field_row($title, $callback) {
+        ob_start();
+        if (is_callable($callback)) call_user_func($callback);
+        $html = ob_get_clean();
+        echo '<tr><th scope="row"><label>' . $title . '</label></th><td>' . $html . '</td></tr>';
     }
 
     /**
@@ -375,6 +521,13 @@ class DiscourseMurmurations_Admin_Settings {
 
         if (!current_user_can('manage_options')) {
             wp_die(__('Insufficient permissions'));
+        }
+
+        if (! class_exists('DiscourseMurmurations_API')) {
+            wp_send_json(array(
+                'success' => false,
+                'message' => __('API class not available. Ensure the plugin core files are loaded.', 'discourse-murmurations'),
+            ));
         }
 
         $api = new DiscourseMurmurations_API();
@@ -415,6 +568,13 @@ class DiscourseMurmurations_Admin_Settings {
                     __('Missing required database tables: %s. Please (re)activate the plugin to create them, or run the activation routine via WP-CLI.', 'discourse-murmurations'),
                     implode(', ', $missing)
                 ),
+            ));
+        }
+
+        if (! class_exists('DiscourseMurmurations_Cron_Scheduler')) {
+            wp_send_json(array(
+                'success' => false,
+                'message' => __('Cron scheduler not available. Ensure the plugin core files are loaded.', 'discourse-murmurations'),
             ));
         }
 
@@ -543,6 +703,7 @@ class DiscourseMurmurations_Admin_Settings {
         $value = $options['murmurations_description'] ?? '';
         echo '<textarea name="' . $this->option_name . '[murmurations_description]" rows="3" class="large-text">' . esc_textarea($value) . '</textarea>';
     }
+    
 
     public function pretty_print_callback() {
         $options = get_option($this->option_name);

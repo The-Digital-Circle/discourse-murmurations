@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.2
+ * Version: 1.0.3
  */
 
 if (!defined('ABSPATH')) {

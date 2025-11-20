@@ -267,10 +267,11 @@
                     var key = lat.toFixed(8) + ',' + lon.toFixed(8);
                     var marker = L.marker([lat, lon], {icon: markerIcon}).addTo(map);
                     try {
-                        marker.bindPopup(popupEl);
+                        // Bind popup without a close button; users can click outside to dismiss.
+                        marker.bindPopup(popupEl, { closeButton: false });
                     } catch (e) {
-                        // fallback to empty string
-                        marker.bindPopup('');
+                        // fallback to empty string without close button
+                        try { marker.bindPopup('', { closeButton: false }); } catch (e) {}
                     }
                     var idxRef = markersData.length;
                     markersData.push({ marker: marker, lat: lat, lon: lon, key: key, _revealed: false, _inCluster: false });

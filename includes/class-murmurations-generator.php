@@ -55,19 +55,44 @@ class DiscourseMurmurations_Generator {
 
     /**
      * Get filtered users from database
+     *
+     * If an array reference is provided in $exclusions it will be populated
+     * with counters describing how many rows were excluded by each rule. This
+     * is useful for admin diagnostics during a full update run.
      */
-    private function get_filtered_users_from_db() {
+    public function get_filtered_users_from_db(&$exclusions = null) {
         global $wpdb;
 
         $table_name = $wpdb->prefix . 'murmurations_users';
 
-        $query = "SELECT * FROM $table_name WHERE last_updated > %s ORDER BY last_updated DESC";
+        // Prefer recent records (30 days) to keep the JSON focused on active users,
+        // but fall back to returning all rows if that yields no results. This
+        // prevents accidental disappearance if timestamps are missing/old.
+        $cutoff_query = "SELECT * FROM $table_name WHERE last_updated > %s ORDER BY last_updated DESC";
         $cutoff_date = date('Y-m-d H:i:s', strtotime('-30 days'));
 
-        $results = $wpdb->get_results($wpdb->prepare($query, $cutoff_date), ARRAY_A);
+        $results = $wpdb->get_results($wpdb->prepare($cutoff_query, $cutoff_date), ARRAY_A);
+        if (empty($results)) {
+            // Fallback: return all rows ordered by last_updated desc so older installs still show users
+            $results = $wpdb->get_results("SELECT * FROM $table_name ORDER BY last_updated DESC", ARRAY_A);
+        }
 
         $users = array();
+
+        // Initialize exclusion counters if requested
+        if (is_array($exclusions) || $exclusions === null) {
+            $exclusions = array(
+                'total_rows' => 0,
+                'included' => 0,
+                'excluded_system' => 0,
+                'excluded_inactive' => 0,
+                'excluded_no_location' => 0,
+                'excluded_missing_badge' => 0,
+                'excluded_missing_user_field' => 0,
+            );
+        }
         foreach ($results as $row) {
+            $exclusions['total_rows'] = ($exclusions['total_rows'] ?? 0) + 1;
             $user_data = json_decode($row['user_data'], true);
             if ($user_data) {
                 // Add database coordinates if available
@@ -75,7 +100,87 @@ class DiscourseMurmurations_Generator {
                     $user_data['latitude'] = (float) $row['latitude'];
                     $user_data['longitude'] = (float) $row['longitude'];
                 }
+
+                // Apply configured filters: require_location, exclude_inactive_days,
+                // required_badge_slug, required_user_field_key/value
+                $settings = get_option('discourse_murmurations_settings', array());
+
+                // Exclude system user
+                if (!empty($user_data['username']) && $user_data['username'] === 'system') {
+                    if (is_array($exclusions)) $exclusions['excluded_system']++;
+                    continue;
+                }
+
+                // Exclude inactive users
+                $exclude_days = absint($settings['exclude_inactive_days'] ?? 0);
+                if ($exclude_days > 0) {
+                    $cutoff = strtotime("-{$exclude_days} days");
+                    $last_seen = !empty($user_data['last_seen_at']) ? strtotime($user_data['last_seen_at']) : 0;
+                    $created = !empty($user_data['created_at']) ? strtotime($user_data['created_at']) : 0;
+                    $ref = $last_seen ?: $created;
+                    if ($ref && $ref < $cutoff) {
+                        if (is_array($exclusions)) $exclusions['excluded_inactive']++;
+                        continue;
+                    }
+                }
+
+                // Require location (either textual or geocoded)
+                if (!empty($settings['require_location'])) {
+                    $has_loc = false;
+                    if (!empty($user_data['latitude']) && !empty($user_data['longitude'])) $has_loc = true;
+                    if (!empty($user_data['location'])) $has_loc = true;
+                    if (! $has_loc) {
+                        if (is_array($exclusions)) $exclusions['excluded_no_location']++;
+                        continue;
+                    }
+                }
+
+                // Required badge slug
+                if (!empty($settings['required_badge_slug'])) {
+                    $needed = strtolower(trim($settings['required_badge_slug']));
+                    $has_badge = false;
+                    if (!empty($user_data['badges']) && is_array($user_data['badges'])) {
+                        foreach ($user_data['badges'] as $b) {
+                            if (!empty($b['slug']) && strtolower($b['slug']) === $needed) { $has_badge = true; break; }
+                        }
+                    }
+                    if (! $has_badge) {
+                        if (is_array($exclusions)) $exclusions['excluded_missing_badge']++;
+                        continue;
+                    }
+                }
+
+                // Required user field key/value
+                if (!empty($settings['required_user_field_key'])) {
+                    $key = $settings['required_user_field_key'];
+                    $val = isset($settings['required_user_field_value']) ? (string)$settings['required_user_field_value'] : '';
+                    // If the field key is required but no value was specified, require the field to exist and be non-empty.
+                    $match = false;
+                    if (!empty($user_data['user_fields']) && array_key_exists($key, $user_data['user_fields'])) {
+                        $field = $user_data['user_fields'][$key];
+                        if ($val !== '') {
+                            // Require exact match (or one of the values if array)
+                            if (is_array($field)) {
+                                foreach ($field as $fv) { if ((string)$fv === $val) { $match = true; break; } }
+                            } else {
+                                if ((string)$field === $val) $match = true;
+                            }
+                        } else {
+                            // No specific value required: accept any non-empty value
+                            if (is_array($field)) {
+                                foreach ($field as $fv) { if (strlen((string)$fv) > 0) { $match = true; break; } }
+                            } else {
+                                if (strlen((string)$field) > 0) $match = true;
+                            }
+                        }
+                    }
+                    if (! $match) {
+                        if (is_array($exclusions)) $exclusions['excluded_missing_user_field']++;
+                        continue;
+                    }
+                }
                 $users[] = $user_data;
+                if (is_array($exclusions)) $exclusions['included']++;
             }
         }
 
@@ -171,7 +276,12 @@ class DiscourseMurmurations_Generator {
 
         // Add website if available
         if (!empty($user['website'])) {
-            $profile['website'] = $user['website'];
+            // Ensure website is a safe URL and only allow http/https schemes.
+            $clean = esc_url_raw($user['website']);
+            $scheme = parse_url($clean, PHP_URL_SCHEME);
+            if (in_array(strtolower($scheme), array('http', 'https'), true)) {
+                $profile['website'] = $clean;
+            }
         }
 
         // Add bio if available
@@ -181,7 +291,14 @@ class DiscourseMurmurations_Generator {
 
         // Add avatar if available
         if (!empty($user['avatar_template'])) {
-            $profile['avatar_url'] = $this->get_avatar_url($user);
+            $avatar = $this->get_avatar_url($user);
+            $profile['avatar_url'] = esc_url_raw($avatar);
+        }
+
+        // Remove any sensitive fields that should never be exposed in the public JSON
+        // (defence-in-depth: even if upstream data inadvertently includes these).
+        foreach (array('email', 'email_raw', 'email_verified') as $sensitive) {
+            if (isset($profile[$sensitive])) unset($profile[$sensitive]);
         }
 
         return $profile;

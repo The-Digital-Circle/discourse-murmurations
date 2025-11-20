@@ -29,15 +29,63 @@ class DiscourseMurmurations_Admin_Settings {
     public function __construct() {
         add_action('admin_menu', array($this, 'add_admin_menu'));
         add_action('admin_init', array($this, 'register_settings'));
+        // Run migration early to move any stored API key into the non-autoload option
+        add_action('admin_init', array($this, 'maybe_migrate_api_key'));
         add_action('admin_enqueue_scripts', array($this, 'enqueue_scripts'));
         add_action('wp_ajax_discourse_murmurations_test_connection', array($this, 'ajax_test_connection'));
         add_action('wp_ajax_discourse_murmurations_manual_update', array($this, 'ajax_manual_update'));
         add_action('wp_ajax_discourse_murmurations_get_stats', array($this, 'ajax_get_stats'));
+    add_action('wp_ajax_discourse_murmurations_update_status', array($this, 'ajax_update_status'));
     // Expose a simple public admin-ajax endpoint as a reliable fallback for environments
     // where pretty permalinks or REST rewrites aren't available.
     add_action('wp_ajax_nopriv_murmurations_map', array($this, 'ajax_murmurations_map'));
     add_action('wp_ajax_murmurations_map', array($this, 'ajax_murmurations_map'));
         add_filter('plugin_action_links_' . plugin_basename(dirname(__DIR__) . '/discourse-murmurations.php'), array($this, 'add_settings_link'));
+    }
+
+    /**
+     * Migrate any existing API key stored in the autoloaded settings into the
+     * non-autoload option. This runs once on admin pages and is idempotent.
+     */
+    public function maybe_migrate_api_key() {
+        // If separate option already exists, nothing to do
+        if (get_option('discourse_murmurations_api_key') !== false) return;
+
+        $opts = get_option($this->option_name, array());
+        if (!empty($opts['discourse_api_key'])) {
+            $key = sanitize_text_field($opts['discourse_api_key']);
+            // Store in non-autoload option and remove from autoloaded settings
+            add_option('discourse_murmurations_api_key', $key, '', 'no');
+            unset($opts['discourse_api_key']);
+            update_option($this->option_name, $opts);
+        }
+    }
+
+    /**
+     * Check if IP is private/loopback/reserved
+     */
+    private function is_private_ip($ip) {
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            // IPv4 private ranges
+            $parts = explode('.', $ip);
+            $first = intval($parts[0]);
+            $second = intval($parts[1]);
+            if ($first === 10) return true;
+            if ($first === 127) return true;
+            if ($first === 169 && $second === 254) return true;
+            if ($first === 192 && $second === 168) return true;
+            if ($first === 172 && ($second >= 16 && $second <= 31)) return true;
+            return false;
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            // IPv6: check for unique local addresses (fc00::/7) and link-local fe80::/10 and loopback ::1
+            $ip = strtolower($ip);
+            if (strpos($ip, '::1') !== false) return true;
+            if (strpos($ip, 'fe80:') === 0) return true;
+            if (strpos($ip, 'fc') === 0 || strpos($ip, 'fd') === 0) return true;
+            return false;
+        }
+        return false;
     }
 
     /**
@@ -267,8 +315,49 @@ class DiscourseMurmurations_Admin_Settings {
         $sanitized = array();
 
         // Discourse settings
-        $sanitized['discourse_base_url'] = esc_url_raw(trim($input['discourse_base_url'] ?? ''));
-        $sanitized['discourse_api_key'] = sanitize_text_field($input['discourse_api_key'] ?? '');
+        $raw_base = trim($input['discourse_base_url'] ?? '');
+        $clean_base = esc_url_raw($raw_base);
+        // Validate scheme and host, and prevent saving private/internal addresses
+        if ($clean_base) {
+            $parsed = parse_url($clean_base);
+            $scheme = strtolower($parsed['scheme'] ?? '');
+            $host = $parsed['host'] ?? '';
+            if (!in_array($scheme, array('http','https'), true) || empty($host)) {
+                add_settings_error($this->option_name, 'invalid_base_url', __('Base URL must be a valid http(s) URL.', 'discourse-murmurations'), 'error');
+                $clean_base = '';
+            } else {
+                // Resolve host to one or more IPs and ensure none are private/internal
+                $ips = gethostbynamel($host) ?: array();
+                $blocked = false;
+                foreach ($ips as $ip) {
+                    if ($this->is_private_ip($ip)) { $blocked = true; break; }
+                }
+                if ($blocked) {
+                    add_settings_error($this->option_name, 'invalid_base_url_private', __('Base URL resolves to a private or loopback address; this is not allowed for security reasons.', 'discourse-murmurations'), 'error');
+                    $clean_base = '';
+                }
+            }
+        }
+        $sanitized['discourse_base_url'] = $clean_base;
+        // Move API key to a separate non-autoload option for safer storage. Keep field blank in autoloaded settings.
+        $api_key = sanitize_text_field($input['discourse_api_key'] ?? '');
+        $remove_key = !empty($input['discourse_api_key_remove']);
+        if ($remove_key) {
+            delete_option('discourse_murmurations_api_key');
+            $sanitized['discourse_api_key'] = '';
+        } elseif (!empty($api_key)) {
+            // If a separate option doesn't exist, add it with autoload='no' to avoid it being autoloaded.
+            if (get_option('discourse_murmurations_api_key') === false) {
+                add_option('discourse_murmurations_api_key', $api_key, '', 'no');
+            } else {
+                update_option('discourse_murmurations_api_key', $api_key);
+            }
+            // Do not store the raw API key in the main settings array
+            $sanitized['discourse_api_key'] = '';
+        } else {
+            // preserve empty
+            $sanitized['discourse_api_key'] = '';
+        }
         $sanitized['discourse_api_username'] = sanitize_text_field($input['discourse_api_username'] ?? 'system');
 
         // Filtering settings
@@ -588,6 +677,24 @@ class DiscourseMurmurations_Admin_Settings {
     }
 
     /**
+     * AJAX: return current full-update status for polling in admin UI
+     */
+    public function ajax_update_status() {
+        check_ajax_referer('discourse_murmurations_admin', 'nonce');
+
+        if (!current_user_can('manage_options')) {
+            wp_die(__('Insufficient permissions'));
+        }
+
+        $status = get_transient('murmurations_update_status');
+        if ($status === false) {
+            wp_send_json(array('success' => true, 'data' => array('phase' => 'idle')));
+        }
+
+        wp_send_json(array('success' => true, 'data' => $status));
+    }
+
+    /**
      * Add settings link to plugin list
      */
     public function add_settings_link($links) {
@@ -626,8 +733,13 @@ class DiscourseMurmurations_Admin_Settings {
 
     public function discourse_api_key_callback() {
         $options = get_option($this->option_name);
-        $value = $options['discourse_api_key'] ?? '';
-        echo '<input type="password" name="' . $this->option_name . '[discourse_api_key]" value="' . esc_attr($value) . '" class="regular-text" required>';
+        $stored = get_option('discourse_murmurations_api_key', '');
+        $placeholder = $stored ? __('Stored (leave blank to keep current)', 'discourse-murmurations') : '';
+        echo '<input type="password" name="' . $this->option_name . '[discourse_api_key]" value="" class="regular-text" placeholder="' . esc_attr($placeholder) . '">';
+        if ($stored) {
+            echo '<p class="description">' . __('An API key is stored for connecting to Discourse. Leave the field blank to keep it, enter a new key to replace it, or check the box to remove it.', 'discourse-murmurations') . '</p>';
+            echo '<label style="display:block;margin-top:6px;"><input type="checkbox" name="' . $this->option_name . '[discourse_api_key_remove]" value="1"> ' . __('Remove stored API key', 'discourse-murmurations') . '</label>';
+        }
     }
 
     public function discourse_api_username_callback() {
@@ -755,11 +867,17 @@ class DiscourseMurmurations_Admin_Settings {
     public function ajax_murmurations_map() {
         // No capability required; this endpoint is intentionally public so external services
         // can fetch the map even if REST rewrites are unavailable.
+        if (! class_exists('DiscourseMurmurations_Generator')) {
+            wp_send_json(array(
+                'success' => false,
+                'message' => __('Murmurations generator not available', 'discourse-murmurations'),
+            ));
+        }
+
         $generator = new DiscourseMurmurations_Generator();
         $data = $generator->generate_murmurations_json();
 
-        header('Content-Type: application/json; charset=utf-8');
-        echo wp_json_encode($data);
-        wp_die();
+        // Use wp_send_json so WordPress sets correct headers and exits cleanly.
+        wp_send_json($data);
     }
 }

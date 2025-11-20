@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.1
+ * Version: 1.0.2
  */
 
 if (!defined('ABSPATH')) {
@@ -69,6 +69,227 @@ function dm_register_rest_routes() {
 }
 add_action('rest_api_init', 'dm_register_rest_routes');
 
+// Hook the scheduled update action to the update handler
+add_action('murmurations_update_data', 'dm_perform_full_update');
+
+/**
+ * Ensure required DB tables exist. Uses dbDelta so this is safe to call repeatedly.
+ */
+function dm_ensure_tables() {
+    global $wpdb;
+    require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+    $charset_collate = $wpdb->get_charset_collate();
+    $users_table = $wpdb->prefix . 'murmurations_users';
+    $cache_table = $wpdb->prefix . 'murmurations_cache';
+
+    $sql = "CREATE TABLE $users_table (
+      id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+      username varchar(191) NOT NULL,
+      user_data longtext NOT NULL,
+      latitude double DEFAULT NULL,
+      longitude double DEFAULT NULL,
+      last_updated datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY  (id),
+      UNIQUE KEY username (username(191))
+    ) $charset_collate;";
+    dbDelta($sql);
+
+    $sql2 = "CREATE TABLE $cache_table (
+      cache_key varchar(191) NOT NULL,
+      cache_value longtext NOT NULL,
+      expires datetime DEFAULT NULL,
+      PRIMARY KEY (cache_key)
+    ) $charset_collate;";
+    dbDelta($sql2);
+}
+
+/**
+ * Perform a full fetch -> geocode -> store -> generate pipeline.
+ * If called without arguments it will attempt to fetch a large number of users.
+ * Returns an array of stats.
+ */
+function dm_perform_full_update($limit = 0) {
+    global $wpdb;
+
+    // Initialize status tracking transient so admin UI can poll progress.
+    $status_key = 'murmurations_update_status';
+    $status = array(
+        'phase' => 'starting',
+        'processed' => 0,
+        'total' => null,
+        'geocoded' => 0,
+        'errors' => array(),
+        'started_at' => current_time('mysql'),
+        'last_update' => current_time('mysql'),
+        'message' => 'Starting full update',
+    );
+    set_transient($status_key, $status, 15 * MINUTE_IN_SECONDS);
+
+    // Ensure core classes are available
+    $maybe = dirname(__FILE__) . '/includes/';
+    $core_files = array(
+        'class-discourse-api.php',
+        'class-murmurations-generator.php',
+        'class-geocoding-service.php',
+        'class-cron-scheduler.php',
+    );
+    foreach ($core_files as $f) {
+        $path = $maybe . $f;
+        if (file_exists($path)) require_once $path;
+    }
+
+    // Ensure tables exist
+    dm_ensure_tables();
+
+    if (! class_exists('DiscourseMurmurations_API')) {
+        return array('success' => false, 'message' => 'Discourse API class not available');
+    }
+
+    $api = new DiscourseMurmurations_API();
+    $geocoder = class_exists('DiscourseMurmurations_Geocoding_Service') ? new DiscourseMurmurations_Geocoding_Service() : null;
+
+    // Fetch users; use a high default limit (0 or negative => no limit handled by API pagination)
+    $fetch_limit = intval($limit ?: 0);
+    if ($fetch_limit <= 0) $fetch_limit = 100000; // pragmatic large upper bound
+
+    $users = $api->get_users($fetch_limit);
+    // Record total expected for progress reporting
+    $status['total'] = count($users);
+    $status['phase'] = 'fetching';
+    $status['message'] = 'Fetched user list';
+    $status['last_update'] = current_time('mysql');
+    set_transient($status_key, $status, 15 * MINUTE_IN_SECONDS);
+
+    $users_table = $wpdb->prefix . 'murmurations_users';
+    $processed = 0;
+    $geocoded = 0;
+
+    // Detect whether the legacy schema includes a discourse_user_id column so
+    // we can upsert it too. Some installs have an older schema; being tolerant
+    // prevents accidental single-row collisions when a UNIQUE key exists on that column.
+    $has_discourse_id = false;
+    $col = $wpdb->get_row($wpdb->prepare("SHOW COLUMNS FROM $users_table LIKE %s", 'discourse_user_id'));
+    if (!empty($col)) {
+        $has_discourse_id = true;
+    }
+
+    foreach ($users as $idx => $u) {
+        $username = $u['username'] ?? ($u['id'] ?? null);
+        if (!$username) continue;
+
+        // Skip the system user or placeholder accounts
+        if ($username === 'system' || (isset($u['id']) && intval($u['id']) === -1)) {
+            continue;
+        }
+
+        // Fetch detailed user profile from Discourse so we get location, bio, website, custom fields, badges, etc.
+        $detail = null;
+        try {
+            $detail = $api->get_user_detail($username);
+        } catch (Exception $e) {
+            $detail = null;
+        }
+        // If get_user_detail returns a wrapper with 'user', use that; otherwise fall back to list record
+        if (is_array($detail) && isset($detail['user']) && is_array($detail['user'])) {
+            $u = $detail['user'];
+            // If the API returned badges or user_badges in the wrapper, attach them
+            if (!empty($detail['badges']) && is_array($detail['badges'])) {
+                $u['badges'] = $detail['badges'];
+            }
+            if (!empty($detail['user_badges']) && is_array($detail['user_badges'])) {
+                $u['user_badges'] = $detail['user_badges'];
+            }
+        }
+
+        // Optionally geocode
+        $lat = null; $lon = null;
+        if (!empty($u['location']) && $geocoder) {
+            $coords = $geocoder->geocode($u['location']);
+            if ($coords && isset($coords['lat'])) {
+                $lat = $coords['lat'];
+                $lon = $coords['lon'];
+            }
+        }
+
+        $now = current_time('mysql');
+        $row_data = wp_json_encode($u);
+
+        // Build insert array dynamically based on detected columns
+        $insert = array(
+            'username' => $username,
+            'user_data' => $row_data,
+            'latitude' => $lat,
+            'longitude' => $lon,
+            'last_updated' => $now,
+        );
+        $formats = array('%s','%s','%f','%f','%s');
+
+        if ($has_discourse_id) {
+            $insert['discourse_user_id'] = isset($u['id']) ? intval($u['id']) : 0;
+            // Prepend discourse_user_id so column ordering is explicit; adjust formats
+            $insert = array_merge(array('discourse_user_id' => $insert['discourse_user_id']), $insert);
+            array_unshift($formats, '%d');
+        }
+
+        $wpdb->replace($users_table, $insert, $formats);
+
+        $processed++;
+        if ($lat !== null && $lon !== null) $geocoded++;
+
+        // Periodically update status for admin polling (every 5 users)
+        if ($processed % 5 === 0 || $processed === $status['total']) {
+            $status['phase'] = 'writing';
+            $status['processed'] = $processed;
+            $status['geocoded'] = $geocoded;
+            $status['last_update'] = current_time('mysql');
+            $status['message'] = sprintf('Processed %d / %d users', $processed, $status['total'] ?? $processed);
+            set_transient($status_key, $status, 15 * MINUTE_IN_SECONDS);
+        }
+    }
+
+    // Clear cached JSON and regenerate. While generating, ask the generator
+    // to provide per-filter exclusion counters so the admin UI can show why
+    // particular users were omitted.
+    delete_transient('murmurations_map_data');
+    $exclusions = array();
+    if (class_exists('DiscourseMurmurations_Generator')) {
+        $gen = new DiscourseMurmurations_Generator();
+        // Request filtered users and collect exclusion counters by reference
+        $users = $gen->get_filtered_users_from_db($exclusions);
+        $data = $gen->generate_from_users($users);
+    } else {
+        $data = array();
+    }
+
+    // Finalize status with generated count and exclusion counters
+    $status['phase'] = 'generating';
+    $status['last_update'] = current_time('mysql');
+    $status['message'] = 'Generating JSON';
+    $status['generated_count'] = count($data['data'] ?? array());
+    $status['exclusions'] = $exclusions;
+    set_transient($status_key, $status, 15 * MINUTE_IN_SECONDS);
+
+    update_option('murmurations_last_updated', current_time('mysql'));
+
+    // Mark done
+    $status['phase'] = 'done';
+    $status['last_update'] = current_time('mysql');
+    $status['message'] = 'Full update completed';
+    $status['finished_at'] = current_time('mysql');
+    $status['generated_count'] = count($data['data'] ?? array());
+    set_transient($status_key, $status, 60 * MINUTE_IN_SECONDS);
+
+    return array(
+        'success' => true,
+        'message' => 'Full update completed',
+        'data' => array(
+            'processed' => $processed,
+            'geocoded' => $geocoded,
+            'generated_count' => count($data['data'] ?? array()),
+        ),
+    );
+}
 function dm_rest_murmurations_map($request) {
     // Try to include the generator class if it's available in includes/
     $gen_file = DM_PLUGIN_DIR . 'includes/class-murmurations-generator.php';
@@ -169,33 +390,139 @@ if (!function_exists('discourse_murmurations')) {
                  * returns an informative failure instead of throwing.
                  */
                 public function trigger_manual_update() {
-                    // If a generator is available, run it to refresh cached output.
-                    if (class_exists('DiscourseMurmurations_Generator')) {
-                        $gen = new DiscourseMurmurations_Generator();
-                        $data = $gen->generate_murmurations_json();
+                    // Perform a full update: fetch users from Discourse, geocode missing locations,
+                    // upsert into the local users table, clear JSON cache and regenerate output.
+                    global $wpdb;
 
-                        // Record last-updated timestamp so admin UI reflects activity.
-                        update_option('murmurations_last_updated', current_time('mysql'));
-
-                        // If cron scheduler exists, include stats from it.
-                        if (class_exists('DiscourseMurmurations_Cron_Scheduler')) {
-                            $cron = new DiscourseMurmurations_Cron_Scheduler();
-                            $stats = $cron->get_update_stats();
-                        } else {
-                            $stats = array('generated_count' => count($data['data'] ?? array()));
-                        }
-
-                        return array(
-                            'success' => true,
-                            'message' => __('Manual update completed (generator run).', 'discourse-murmurations'),
-                            'data' => $stats,
-                        );
+                    // If the consolidated full-update helper exists, prefer it so logic
+                    // is kept in a single place and scheduled/manual runs behave the same.
+                    if (function_exists('dm_perform_full_update')) {
+                        return dm_perform_full_update();
                     }
 
-                    return array(
-                        'success' => false,
-                        'message' => __('Manual update not available: generator not present.', 'discourse-murmurations'),
+                    // Ensure required classes are available
+                    if (! class_exists('DiscourseMurmurations_API')) {
+                        return array('success' => false, 'message' => __('Discourse API class not available.', 'discourse-murmurations'));
+                    }
+                    if (! class_exists('DiscourseMurmurations_Geocoding_Service')) {
+                        return array('success' => false, 'message' => __('Geocoding service not available.', 'discourse-murmurations'));
+                    }
+                    if (! class_exists('DiscourseMurmurations_Generator')) {
+                        return array('success' => false, 'message' => __('Generator not available.', 'discourse-murmurations'));
+                    }
+
+                    $api = new DiscourseMurmurations_API();
+                    $geocoder = new DiscourseMurmurations_Geocoding_Service();
+                    $generator = new DiscourseMurmurations_Generator();
+
+                    // Ensure our tables exist (simple CREATE TABLE IF NOT EXISTS)
+                    $users_table = $wpdb->prefix . 'murmurations_users';
+                    $cache_table = $wpdb->prefix . 'murmurations_cache';
+                    $charset_collate = $wpdb->get_charset_collate();
+
+                    $sql_users = "CREATE TABLE IF NOT EXISTS {$users_table} (
+                        id bigint unsigned NOT NULL AUTO_INCREMENT,
+                        user_id bigint unsigned DEFAULT NULL,
+                        username varchar(191) DEFAULT '',
+                        user_data longtext,
+                        latitude double DEFAULT NULL,
+                        longitude double DEFAULT NULL,
+                        last_updated datetime DEFAULT NULL,
+                        PRIMARY KEY  (id),
+                        UNIQUE KEY user_id_idx (user_id),
+                        KEY username_idx (username)
+                    ) {$charset_collate};";
+
+                    $sql_cache = "CREATE TABLE IF NOT EXISTS {$cache_table} (
+                        id bigint unsigned NOT NULL AUTO_INCREMENT,
+                        cache_key varchar(191) NOT NULL,
+                        cache_value longtext,
+                        expires datetime DEFAULT NULL,
+                        PRIMARY KEY (id),
+                        UNIQUE KEY cache_key_idx (cache_key)
+                    ) {$charset_collate};";
+
+                    // Use dbDelta if available for safer schema changes; otherwise execute raw.
+                    if (function_exists('dbDelta')) {
+                        require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
+                        dbDelta($sql_users);
+                        dbDelta($sql_cache);
+                    } else {
+                        $wpdb->query($sql_users);
+                        $wpdb->query($sql_cache);
+                    }
+
+                    // Fetch users from Discourse. Respect settings limit if provided.
+                    $settings = get_option('discourse_murmurations_settings', array());
+                    $fetch_limit = isset($settings['manual_fetch_limit']) ? absint($settings['manual_fetch_limit']) : 1000;
+
+                    $all = array();
+                    try {
+                        $all = $api->get_users($fetch_limit);
+                    } catch (Exception $e) {
+                        return array('success' => false, 'message' => sprintf(__('Error fetching users: %s', 'discourse-murmurations'), $e->getMessage()));
+                    }
+
+                    $updated = 0; $geocoded = 0;
+                    foreach ($all as $u) {
+                        // Normalize user id / username
+                        $uid = isset($u['id']) ? intval($u['id']) : null;
+                        $username = isset($u['username']) ? sanitize_text_field($u['username']) : '';
+
+                        // Determine coordinates: prefer explicit fields or geocode location
+                        $lat = null; $lon = null;
+                        if (!empty($u['latitude']) && !empty($u['longitude'])) {
+                            $lat = (float) $u['latitude']; $lon = (float) $u['longitude'];
+                        } elseif (!empty($u['location'])) {
+                            $coords = $geocoder->geocode($u['location']);
+                            if ($coords && isset($coords['lat']) && isset($coords['lon'])) {
+                                $lat = (float) $coords['lat']; $lon = (float) $coords['lon'];
+                                $geocoded++;
+                            }
+                        }
+
+                        // Prepare record
+                        $user_json = wp_json_encode($u);
+                        $now = current_time('mysql');
+
+                        // Upsert via replace keyed by user_id if available, otherwise by username
+                        if ($uid) {
+                            $wpdb->replace($users_table, array(
+                                'user_id' => $uid,
+                                'username' => $username,
+                                'user_data' => $user_json,
+                                'latitude' => $lat,
+                                'longitude' => $lon,
+                                'last_updated' => $now,
+                            ), array('%d','%s','%s','%f','%f','%s'));
+                        } else {
+                            // No user id: try to replace by username unique key
+                            $wpdb->replace($users_table, array(
+                                'user_id' => null,
+                                'username' => $username,
+                                'user_data' => $user_json,
+                                'latitude' => $lat,
+                                'longitude' => $lon,
+                                'last_updated' => $now,
+                            ), array('%d','%s','%s','%f','%f','%s'));
+                        }
+                        $updated++;
+                    }
+
+                    // Clear cached JSON and regenerate
+                    delete_transient('murmurations_map_data');
+                    $data = $generator->generate_murmurations_json();
+
+                    update_option('murmurations_last_updated', current_time('mysql'));
+
+                    $stats = array(
+                        'total_fetched' => count($all),
+                        'updated' => $updated,
+                        'geocoded' => $geocoded,
+                        'generated_count' => count($data['data'] ?? array()),
                     );
+
+                    return array('success' => true, 'message' => __('Manual update completed', 'discourse-murmurations'), 'data' => $stats);
                 }
             };
         }

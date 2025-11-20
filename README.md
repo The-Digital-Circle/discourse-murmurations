@@ -208,7 +208,7 @@ discourse-murmurations/
 
 ## License
 
-MIT
+GPLv3
 
 ## Support
 

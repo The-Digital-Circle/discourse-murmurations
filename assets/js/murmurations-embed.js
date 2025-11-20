@@ -50,6 +50,26 @@
             }).then(function(data){
                 console.debug && console.debug('dm: fetched data', data && (data.data || data).length);
                 var items = data.data || data;
+                
+                // Small client-side sanitizers: escape HTML for text and ensure URLs use http/https
+                function escapeHtml(str) {
+                    if (str == null) return '';
+                    return String(str)
+                        .replace(/&/g, '&amp;')
+                        .replace(/</g, '&lt;')
+                        .replace(/>/g, '&gt;')
+                        .replace(/"/g, '&quot;')
+                        .replace(/'/g, '&#39;');
+                }
+                function safeUrl(u) {
+                    if (!u) return '';
+                    try {
+                        var parsed = new URL(u, window.location.origin);
+                        var scheme = parsed.protocol.replace(':','');
+                        if (scheme === 'http' || scheme === 'https') return parsed.href;
+                    } catch(e) {}
+                    return '';
+                }
                 var bounds = [];
                 var dmIconFallback = L.icon({
                     iconUrl: pluginUrl + 'assets/images/marker.svg',
@@ -87,87 +107,171 @@
                     var displayName = item.name || item.username || '';
                     var bio = item.bio || item.description || item.about || item.user_bio || '';
 
-                    // Split popup into top (name + location) and bottom (bio + buttons) so we can align
-                    // the bio and buttons to the bottom of the right-hand column next to the photo.
-                    var topHtml = '<div style="font-size:16px;font-weight:700;margin-bottom:6px;">' + displayName + '</div>' + (item.location ? (item.location + '<br/>') : '');
-                    var bottomHtml = bio ? ('<div class="dm-bio" style="margin-top:6px;">' + bio + '</div>') : '';
+                    // Build popup DOM safely (use DOM APIs to avoid XSS from JSON content)
+                    var popupEl = document.createElement('div');
+                    popupEl.style.maxWidth = '520px';
 
-                    if (item.avatar_url) {
-                        // Layout: top row = avatar (left) and name/location (right).
-                        // Below that the bio spans the full width and the buttons sit under the bio,
-                        // left-aligned so they line up with the avatar.
-                        popupHtml = '<div style="max-width:520px">'
-                                  + '<div style="display:flex;gap:12px;align-items:center">'
-                                      + '<img src="' + item.avatar_url + '" style="width:48px;height:48px;object-fit:cover;border-radius:4px;display:block" />'
-                                      + '<div style="flex:1 1 auto;min-width:0;text-align:left">' + topHtml + '</div>'
-                                  + '</div>'
-                                  + (bottomHtml ? ('<div style="margin-top:8px;text-align:left;max-width:460px">' + bottomHtml + '</div>') : '')
-                                  + '</div>';
-                    } else {
-                        popupHtml = topHtml + bottomHtml;
+                    // Top row: name (bold) and optional location
+                    var topRow = document.createElement('div');
+                    var title = document.createElement('div');
+                    title.style.cssText = 'font-size:16px;font-weight:700;margin-bottom:6px;';
+                    title.textContent = displayName || '';
+                    topRow.appendChild(title);
+                    if (item.location) {
+                        var loc = document.createElement('div');
+                        loc.textContent = item.location;
+                        topRow.appendChild(loc);
                     }
 
-                        // resolve accent color from shortcode-config (cfg.accentColor)
-                        var accent = (cfg && cfg.accentColor) ? cfg.accentColor : '#66bb6a';
-                        var accentDark = _darkenHex(accent, 25);
+                    // Bio
+                    var bioEl = null;
+                    if (bio) {
+                        bioEl = document.createElement('div');
+                        bioEl.className = 'dm-bio';
+                        bioEl.style.marginTop = '6px';
+                        bioEl.textContent = bio;
+                    }
 
-                        try {
-                            var website = item.website || '';
-                            var buttonsHtml = '';
-                            // Profile first so its position is stable; website appears when available.
-                            var profile = item.profile_url || (item.url || '');
-                            if (profile) {
-                                var profileUrl = profile.replace(/\/+$/, '');
-                                buttonsHtml += '<a class="dm-profile-btn" href="'+profileUrl+'" target="_blank" rel="noopener" style="display:inline-block;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px;background:linear-gradient(180deg,'+accent+' 0%,'+accentDark+' 100%);margin-right:8px">View profile</a>';
-                            }
-                            if (website) {
-                                if (!/^https?:\/\//i.test(website)) { website = 'http://' + website; }
-                                buttonsHtml += '<a class="dm-website-link" href="'+website+'" target="_blank" rel="noopener" style="display:inline-block;background:#1976d2;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px">Website</a>';
-                            }
+                    // Buttons
+                    var buttonsContainer = document.createElement('div');
+                    buttonsContainer.style.marginTop = '8px';
+                    var accent = (cfg && cfg.accentColor) ? cfg.accentColor : '#66bb6a';
+                    var accentDark = _darkenHex(accent, 25);
 
-                            // If we used the avatar-layout, append the buttons into the bottomHtml container so they
-                            // sit beneath the bio and aligned with the photo bottom. Otherwise, append to popupHtml.
-                            if (item.avatar_url) {
-                                if (buttonsHtml) {
-                                    popupHtml = '<div style="max-width:520px">'
-                                              + '<div style="display:flex;gap:12px;align-items:center">'
-                                                  + '<img src="' + item.avatar_url + '" style="width:48px;height:48px;object-fit:cover;border-radius:4px;display:block" />'
-                                                  + '<div style="flex:1 1 auto;min-width:0;text-align:left">' + topHtml + '</div>'
-                                              + '</div>'
-                                              + (bottomHtml ? ('<div style="margin-top:8px;text-align:left;max-width:460px">' + bottomHtml + '</div>') : '')
-                                              + '<div style="margin-top:8px;text-align:left">' + buttonsHtml + '</div>'
-                                              + '</div>';
-                                }
-                            } else {
-                                if (buttonsHtml) popupHtml += '<div style="margin-top:8px">' + buttonsHtml + '</div>';
-                            }
-                        } catch(e){}
+                    try {
+                        var website = safeUrl(item.website || '');
+                        var profile = item.profile_url || (item.url || '');
+                        var profileUrl = safeUrl(profile ? profile.replace(/\/+$/, '') : '');
+
+                        if (profileUrl) {
+                            var aProfile = document.createElement('a');
+                            aProfile.className = 'dm-profile-btn';
+                            aProfile.href = profileUrl;
+                            aProfile.target = '_blank';
+                            aProfile.rel = 'noopener';
+                            aProfile.style.cssText = 'display:inline-block;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px;margin-right:8px;';
+                            aProfile.style.background = 'linear-gradient(180deg,' + accent + ' 0%,' + accentDark + ' 100%)';
+                            aProfile.textContent = 'View profile';
+                            buttonsContainer.appendChild(aProfile);
+                        }
+
+                        if (website) {
+                            var aWebsite = document.createElement('a');
+                            aWebsite.className = 'dm-website-link';
+                            aWebsite.href = website;
+                            aWebsite.target = '_blank';
+                            aWebsite.rel = 'noopener';
+                            aWebsite.style.cssText = 'display:inline-block;background:#1976d2;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px';
+                            aWebsite.textContent = 'Website';
+                            buttonsContainer.appendChild(aWebsite);
+                        }
+                    } catch (e) {}
+
+                    // Assemble layout: avatar (if present) + right column with topRow and bio
+                    if (item.avatar_url) {
+                        var row = document.createElement('div');
+                        row.style.cssText = 'display:flex;gap:12px;align-items:center';
+
+                        var img = document.createElement('img');
+                        img.style.cssText = 'width:48px;height:48px;object-fit:cover;border-radius:4px;display:block';
+                        img.src = safeUrl(item.avatar_url) || (pluginUrl + 'assets/images/marker.svg');
+                        img.alt = '';
+                        row.appendChild(img);
+
+                        var right = document.createElement('div');
+                        right.style.cssText = 'flex:1 1 auto;min-width:0;text-align:left';
+                        right.appendChild(topRow);
+                        row.appendChild(right);
+
+                        popupEl.appendChild(row);
+                        if (bioEl) {
+                            // ensure spacing consistent
+                            var bioWrap = document.createElement('div');
+                            bioWrap.style.cssText = 'margin-top:8px;text-align:left;max-width:460px';
+                            bioWrap.appendChild(bioEl.cloneNode(true));
+                            popupEl.appendChild(bioWrap);
+                        }
+                        if (buttonsContainer.children.length) {
+                            var btnWrap = document.createElement('div');
+                            btnWrap.style.textAlign = 'left';
+                            btnWrap.style.marginTop = '8px';
+                            btnWrap.appendChild(buttonsContainer);
+                            popupEl.appendChild(btnWrap);
+                        }
+                    } else {
+                        // No avatar: simple vertical layout
+                        popupEl.appendChild(topRow);
+                        if (bioEl) popupEl.appendChild(bioEl);
+                        if (buttonsContainer.children.length) popupEl.appendChild(buttonsContainer);
+                    }
 
                     var markerIcon = dmIconFallback;
                     try {
                         if (item.avatar_url) {
                             var uid = 'dm' + Math.random().toString(36).substr(2,6);
-                            var avatar = item.avatar_url;
-                            var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 96" width="48" height="64">'
-                                + '<defs>'
-                                + '<linearGradient id="g' + uid + '" x1="0" x2="0" y1="0" y2="1">'
-                                + '<stop offset="0%" stop-color="' + accent + '"/>'
-                                + '<stop offset="100%" stop-color="' + accentDark + '"/>'
-                                + '</linearGradient>'
-                                + '<clipPath id="cp' + uid + '"><circle cx="36" cy="26" r="17"/></clipPath>'
-                                + '</defs>'
-                                + '<path d="M36 0C22 0 10 12 10 26c0 18 22 46 26 52 4-6 26-34 26-52C62 12 50 0 36 0z" fill="url(#g' + uid + ')"/>'
-                                + '<image href="' + avatar + '" x="18" y="8" width="36" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#cp' + uid + ')"/>'
-                                + '<circle cx="36" cy="26" r="18" fill="none" stroke="rgba(255,255,255,0.95)" stroke-width="2"/>'
-                                + '</svg>';
+                            var avatar = safeUrl(item.avatar_url) || '';
+                            try {
+                                // Build SVG via DOM APIs and serialize to string to avoid string concat injection
+                                var svgNS = 'http://www.w3.org/2000/svg';
+                                var svgEl = document.createElementNS(svgNS, 'svg');
+                                svgEl.setAttribute('viewBox', '0 0 72 96');
+                                svgEl.setAttribute('width', '48');
+                                svgEl.setAttribute('height', '64');
 
-                            markerIcon = L.divIcon({ className: 'dm-div-icon', html: svg, iconSize: [48,64], iconAnchor: [24,56], popupAnchor: [0,-60] });
+                                var defs = document.createElementNS(svgNS, 'defs');
+
+                                var grad = document.createElementNS(svgNS, 'linearGradient');
+                                grad.setAttribute('id', 'g' + uid);
+                                grad.setAttribute('x1', '0'); grad.setAttribute('x2', '0'); grad.setAttribute('y1', '0'); grad.setAttribute('y2', '1');
+                                var stop1 = document.createElementNS(svgNS, 'stop'); stop1.setAttribute('offset', '0%'); stop1.setAttribute('stop-color', accent);
+                                var stop2 = document.createElementNS(svgNS, 'stop'); stop2.setAttribute('offset', '100%'); stop2.setAttribute('stop-color', accentDark);
+                                grad.appendChild(stop1); grad.appendChild(stop2);
+
+                                var clip = document.createElementNS(svgNS, 'clipPath'); clip.setAttribute('id', 'cp' + uid);
+                                var clipCircle = document.createElementNS(svgNS, 'circle'); clipCircle.setAttribute('cx', '36'); clipCircle.setAttribute('cy', '26'); clipCircle.setAttribute('r', '17');
+                                clip.appendChild(clipCircle);
+
+                                defs.appendChild(grad); defs.appendChild(clip);
+                                svgEl.appendChild(defs);
+
+                                var path = document.createElementNS(svgNS, 'path');
+                                path.setAttribute('d', 'M36 0C22 0 10 12 10 26c0 18 22 46 26 52 4-6 26-34 26-52C62 12 50 0 36 0z');
+                                path.setAttribute('fill', 'url(#g' + uid + ')');
+                                svgEl.appendChild(path);
+
+                                var imgEl = document.createElementNS(svgNS, 'image');
+                                if (avatar) {
+                                    imgEl.setAttributeNS(null, 'href', avatar);
+                                } else {
+                                    imgEl.setAttributeNS(null, 'href', pluginUrl + 'assets/images/marker.svg');
+                                }
+                                imgEl.setAttribute('x', '18'); imgEl.setAttribute('y', '8'); imgEl.setAttribute('width', '36'); imgEl.setAttribute('height', '36');
+                                imgEl.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+                                imgEl.setAttribute('clip-path', 'url(#cp' + uid + ')');
+                                svgEl.appendChild(imgEl);
+
+                                var circ = document.createElementNS(svgNS, 'circle');
+                                circ.setAttribute('cx', '36'); circ.setAttribute('cy', '26'); circ.setAttribute('r', '18');
+                                circ.setAttribute('fill', 'none'); circ.setAttribute('stroke', 'rgba(255,255,255,0.95)'); circ.setAttribute('stroke-width', '2');
+                                svgEl.appendChild(circ);
+
+                                var svgHtml = (new XMLSerializer()).serializeToString(svgEl);
+                                markerIcon = L.divIcon({ className: 'dm-div-icon', html: svgHtml, iconSize: [48,64], iconAnchor: [24,56], popupAnchor: [0,-60] });
+                            } catch (e) {
+                                // fallback to simple icon
+                                markerIcon = dmIconFallback;
+                            }
                         }
                     } catch(e){}
 
                     var key = lat.toFixed(8) + ',' + lon.toFixed(8);
                     var marker = L.marker([lat, lon], {icon: markerIcon}).addTo(map);
-                    marker.bindPopup(popupHtml);
+                    try {
+                        marker.bindPopup(popupEl);
+                    } catch (e) {
+                        // fallback to empty string
+                        marker.bindPopup('');
+                    }
                     var idxRef = markersData.length;
                     markersData.push({ marker: marker, lat: lat, lon: lon, key: key, _revealed: false, _inCluster: false });
                     if (!sameGroups[key]) sameGroups[key] = [];

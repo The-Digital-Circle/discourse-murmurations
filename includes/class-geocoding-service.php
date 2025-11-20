@@ -153,9 +153,13 @@ class DiscourseMurmurations_Geocoding_Service {
         // Build full URL with query parameters so we request JSON instead of HTML page
         $full_url = $url . '?' . http_build_query($args);
 
+        // Include a descriptive User-Agent per Nominatim usage policy. Preferably include the site URL
+        // so the provider can contact the maintainer if needed.
+        $site = home_url('/');
+        $ua = 'DiscourseMurmurations/' . (defined('DISCOURSE_MURMURATIONS_VERSION') ? DISCOURSE_MURMURATIONS_VERSION : '1.0') . ' (' . $site . ')';
         $response = wp_remote_get($full_url, array(
             'headers' => array(
-                'User-Agent' => 'DiscourseMurmurations/1.0 (WordPress Plugin)',
+                'User-Agent' => $ua,
                 'Accept' => 'application/json',
             ),
             'timeout' => 10,

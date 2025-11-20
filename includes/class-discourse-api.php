@@ -35,7 +35,8 @@ class DiscourseMurmurations_API {
     public function __construct() {
         $this->settings = get_option('discourse_murmurations_settings', array());
         $this->base_url = rtrim($this->settings['discourse_base_url'] ?? '', '/');
-        $this->api_key = $this->settings['discourse_api_key'] ?? '';
+        // API key migrated to a non-autoload option for better security. Fall back to settings for older installs.
+        $this->api_key = get_option('discourse_murmurations_api_key', $this->settings['discourse_api_key'] ?? '');
         $this->api_username = $this->settings['discourse_api_username'] ?? 'system';
     }
 

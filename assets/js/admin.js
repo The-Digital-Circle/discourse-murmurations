@@ -14,7 +14,131 @@
         if ($.fn.wpColorPicker) {
             $('.dm-color-field').wpColorPicker();
         }
+
+        // Initialize dynamic tile provider UI with retries in case localization
+        // hasn't been applied yet (race with other admin script registrations).
+        var tileInitAttempts = 0;
+        function tryInitTileUI() {
+            tileInitAttempts++;
+            try {
+                if (window.dmTileProviders) {
+                    console.debug && console.debug('dm-admin: initializing tile UI', window.dmTileProviders);
+                    initTileProviderUI(window.dmTileProviders);
+                    return;
+                }
+            } catch (e) {
+                console.warn('dm-admin: tile UI init error', e);
+            }
+            if (tileInitAttempts < 8) {
+                setTimeout(tryInitTileUI, 200);
+            } else {
+                console.debug && console.debug('dm-admin: tile UI init gave up after attempts');
+            }
+        }
+        tryInitTileUI();
     });
+
+    function initTileProviderUI(providers) {
+        try {
+            console.debug && console.debug('dm-admin: initTileProviderUI', providers);
+            // Support both the manual-settings form (select by name) and the theme-page form (id'd elements)
+            var $provider = $('select[name="discourse_murmurations_settings[tile_provider]"]');
+            if ($provider.length === 0) $provider = $('#dm_tile_provider');
+            console.debug && console.debug('dm-admin: provider element', $provider && $provider.length ? $provider : 'not found');
+
+            var $style = $('select[name="discourse_murmurations_settings[tile_style]"]');
+            if ($style.length === 0) $style = $('#dm_tile_style');
+
+            var $keyInput = $('input[name="discourse_murmurations_settings[tile_api_key]"]');
+            if ($keyInput.length === 0) $keyInput = $('#dm_tile_api_key');
+
+            var $keyRow = null;
+            if ($keyInput.length) {
+                // prefer table cell parent but fall back to nearest container
+                $keyRow = $keyInput.closest('tr');
+                if (!$keyRow.length) $keyRow = $keyInput.closest('td');
+                if (!$keyRow.length) $keyRow = $keyInput.parent();
+            }
+
+            function hideStyleRow() {
+                if (!$style || $style.length === 0) return;
+                var $tr = $style.closest('tr');
+                if ($tr && $tr.length) $tr.hide();
+                else $style.hide();
+            }
+            function showStyleRow() {
+                if (!$style || $style.length === 0) return;
+                var $tr = $style.closest('tr');
+                if ($tr && $tr.length) $tr.show();
+                else $style.show();
+            }
+
+            function populateStyles(providerKey, selected) {
+                var meta = providers[providerKey] || {};
+                var styles = meta.styles || {};
+                // If no style element exists in the DOM, attempt to insert one next to the provider field
+                if ((!$style || $style.length === 0) && Object.keys(styles).length > 0) {
+                    // Try to insert as a new table row after provider's row if provider is inside a table
+                    var $provRow = $provider.closest('tr');
+                    console.debug && console.debug('dm-admin: inserting style select, provRow=', $provRow && $provRow.length ? $provRow : 'none');
+                    if ($provRow && $provRow.length) {
+                        var name = 'discourse_murmurations_settings[tile_style]';
+                        var $newSelect = $('<select>').attr('name', name);
+                        var $newTr = $('<tr>').append($('<th>').text('Tile Style')).append($('<td>').append($newSelect));
+                        $provRow.after($newTr);
+                        $style = $newSelect;
+                    } else {
+                        // Fallback: insert after provider element
+                        var $newSelect = $('<select>').attr('name', 'discourse_murmurations_settings[tile_style]');
+                        $provider.after($newSelect);
+                        $style = $newSelect;
+                    }
+                }
+
+                if (!$style || $style.length === 0) {
+                    console.debug && console.debug('dm-admin: no style select present and no styles to populate');
+                    return;
+                }
+                $style.empty();
+                if (!styles || Object.keys(styles).length === 0) {
+                    console.debug && console.debug('dm-admin: provider has no styles, hiding style row');
+                    hideStyleRow();
+                    return;
+                }
+                console.debug && console.debug('dm-admin: provider has styles, showing style row', styles);
+                showStyleRow();
+                Object.keys(styles).forEach(function(k){
+                    var label = styles[k] || k;
+                    var opt = $('<option>').attr('value', k).text(label);
+                    if (k === selected) opt.prop('selected', true);
+                    $style.append(opt);
+                });
+            }
+
+            function updateKeyVisibility(providerKey) {
+                var meta = providers[providerKey] || {};
+                console.debug && console.debug('dm-admin: updateKeyVisibility for', providerKey, meta);
+                if (!$keyRow) return;
+                if (!meta.requires_key) {
+                    $keyRow.hide();
+                } else {
+                    $keyRow.show();
+                }
+            }
+
+            // initial populate using current values
+            var currentProvider = $provider.val();
+            var currentStyle = $style.val();
+            populateStyles(currentProvider, currentStyle);
+            updateKeyVisibility(currentProvider);
+
+            $provider.on('change', function(){
+                var v = $(this).val();
+                populateStyles(v, '');
+                updateKeyVisibility(v);
+            });
+        } catch (e) { console.warn('Tile UI init failed', e); }
+    }
 
     var pollInterval = null;
     function pollUpdateStatus() {

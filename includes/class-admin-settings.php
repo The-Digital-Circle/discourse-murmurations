@@ -376,6 +376,38 @@ class DiscourseMurmurations_Admin_Settings {
     // Appearance
     $sanitized['accent_color'] = sanitize_hex_color($input['accent_color'] ?? '#66bb6a');
 
+        // Tile provider settings
+        $providers = function_exists('dm_get_tile_providers') ? dm_get_tile_providers() : array();
+        $prov_in = sanitize_text_field($input['tile_provider'] ?? '');
+        if ($prov_in && isset($providers[$prov_in])) {
+            $sanitized['tile_provider'] = $prov_in;
+        } else {
+            $sanitized['tile_provider'] = $sanitized['tile_provider'] ?? ($options['tile_provider'] ?? 'osm');
+        }
+        $sanitized['tile_style'] = sanitize_text_field($input['tile_style'] ?? '');
+        // Ensure we fall back to existing option if present
+        $existing_opts = get_option($this->option_name, array());
+        if (empty($sanitized['tile_provider'])) {
+            $sanitized['tile_provider'] = $existing_opts['tile_provider'] ?? 'osm';
+        }
+
+        // Tile API key: store in a separate non-autoload option similar to discourse_api_key
+        $tile_key = sanitize_text_field($input['tile_api_key'] ?? '');
+        $remove_tile_key = !empty($input['tile_api_key_remove']);
+        if ($remove_tile_key) {
+            delete_option('discourse_murmurations_tile_api_key');
+            $sanitized['tile_api_key'] = '';
+        } elseif (!empty($tile_key)) {
+            if (get_option('discourse_murmurations_tile_api_key') === false) {
+                add_option('discourse_murmurations_tile_api_key', $tile_key, '', 'no');
+            } else {
+                update_option('discourse_murmurations_tile_api_key', $tile_key);
+            }
+            $sanitized['tile_api_key'] = '';
+        } else {
+            $sanitized['tile_api_key'] = '';
+        }
+
         // Output settings
         $sanitized['murmurations_title'] = sanitize_text_field($input['murmurations_title'] ?? '');
         $sanitized['murmurations_description'] = sanitize_text_field($input['murmurations_description'] ?? '');
@@ -466,7 +498,9 @@ class DiscourseMurmurations_Admin_Settings {
                     <h2><?php _e('Appearance', 'discourse-murmurations'); ?></h2>
                     <table class="form-table">
                         <?php $this->render_field_row(__('Accent Color', 'discourse-murmurations'), array($this, 'accent_color_callback')); ?>
-                        
+                        <?php $this->render_field_row(__('Tile Provider', 'discourse-murmurations'), array($this, 'tile_provider_callback')); ?>
+                        <?php $this->render_field_row(__('Tile Style', 'discourse-murmurations'), array($this, 'tile_style_callback')); ?>
+                        <?php $this->render_field_row(__('Tile API Key', 'discourse-murmurations'), array($this, 'tile_api_key_callback')); ?>
                     </table>
 
                     <h2><?php _e('Output Configuration', 'discourse-murmurations'); ?></h2>
@@ -573,6 +607,15 @@ class DiscourseMurmurations_Admin_Settings {
             'ajax_url' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce('discourse_murmurations_admin'),
         ));
+
+        // Provide tile provider metadata to the admin JS so we can dynamically
+        // update style dropdowns and show/hide the API key input.
+        if (function_exists('dm_get_tile_providers')) {
+            $providers = dm_get_tile_providers();
+        } else {
+            $providers = array();
+        }
+        wp_localize_script('discourse-murmurations-admin', 'dmTileProviders', $providers);
     }
 
     /**
@@ -590,6 +633,59 @@ class DiscourseMurmurations_Admin_Settings {
         $value = $options['accent_color'] ?? '#66bb6a';
         echo '<input type="text" name="' . $this->option_name . '[accent_color]" value="' . esc_attr($value) . '" class="dm-color-field" data-default-color="#66bb6a">';
         echo '<p class="description">' . __('Primary accent color used for cluster badges and action buttons.', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Tile provider select callback
+     */
+    public function tile_provider_callback() {
+        $options = get_option($this->option_name);
+        $value = $options['tile_provider'] ?? 'osm';
+        $providers = function_exists('dm_get_tile_providers') ? dm_get_tile_providers() : array();
+        $name = $this->option_name . '[tile_provider]';
+        echo '<select name="' . esc_attr($name) . '">';
+        foreach ($providers as $key => $p) {
+            echo '<option value="' . esc_attr($key) . '" ' . selected($value, $key, false) . '>' . esc_html($p['label']) . '</option>';
+        }
+        echo '</select>';
+        echo '<p class="description">' . __('Choose the tile provider for the map. Some providers offer multiple styles.', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Tile style select callback
+     */
+    public function tile_style_callback() {
+        $options = get_option($this->option_name);
+        $provider = $options['tile_provider'] ?? 'osm';
+        $value = $options['tile_style'] ?? '';
+        $providers = function_exists('dm_get_tile_providers') ? dm_get_tile_providers() : array();
+        $styles = array();
+        if (!empty($providers[$provider]['styles'])) $styles = $providers[$provider]['styles'];
+        if (empty($styles)) {
+            echo '<em>' . __('No style variants for the selected provider.', 'discourse-murmurations') . '</em>';
+            return;
+        }
+        $name = $this->option_name . '[tile_style]';
+        echo '<select name="' . esc_attr($name) . '">';
+        foreach ($styles as $k => $label) {
+            echo '<option value="' . esc_attr($k) . '" ' . selected($value, $k, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select>';
+        echo '<p class="description">' . __('Style variant for the selected tile provider.', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Tile API key callback
+     */
+    public function tile_api_key_callback() {
+        $options = get_option($this->option_name);
+        $stored = get_option('discourse_murmurations_tile_api_key', '');
+        $placeholder = $stored ? __('Stored (leave blank to keep current)', 'discourse-murmurations') : '';
+        echo '<input type="password" name="' . $this->option_name . '[tile_api_key]" value="" class="regular-text" placeholder="' . esc_attr($placeholder) . '">';
+        if ($stored) {
+            echo '<p class="description">' . __('A tile API key is stored. Leave blank to keep it, enter a new key to replace it, or check the box to remove it.', 'discourse-murmurations') . '</p>';
+            echo '<label style="display:block;margin-top:6px;"><input type="checkbox" name="' . $this->option_name . '[tile_api_key_remove]" value="1"> ' . __('Remove stored Tile API key', 'discourse-murmurations') . '</label>';
+        }
     }
 
     /**

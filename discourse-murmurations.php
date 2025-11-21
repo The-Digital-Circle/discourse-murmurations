@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.6
+ * Version: 1.0.7
  */
 
 if (!defined('ABSPATH')) {
@@ -17,7 +17,7 @@ define('DM_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('DISCOURSE_MURMURATIONS_PLUGIN_FILE', __FILE__);
 define('DISCOURSE_MURMURATIONS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('DISCOURSE_MURMURATIONS_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('DISCOURSE_MURMURATIONS_VERSION', '1.0.1');
+define('DISCOURSE_MURMURATIONS_VERSION', '1.0.7');
 
 function dm_register_assets() {
     // Register Leaflet (prefer vendored local copy if present, otherwise fall back to CDN)
@@ -45,6 +45,254 @@ add_action('init', 'dm_register_assets');
 function dm_admin_register_assets() {
     wp_register_script('dm-admin', DM_PLUGIN_URL . 'assets/js/admin.js', array('wp-color-picker','jquery'), '1.0', true);
     wp_register_style('dm-admin-css', DM_PLUGIN_URL . 'assets/css/admin.css', array(), '1.0');
+}
+// Ensure admin assets are registered when in admin context
+add_action('admin_init', 'dm_admin_register_assets');
+
+/**
+ * Tile provider definitions used by admin UI and frontend embed.
+ * Add or adjust providers/styles here as needed.
+ */
+function dm_get_tile_providers() {
+    return array(
+        'osm' => array(
+            'label' => 'OpenStreetMap Standard',
+            'template' => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            'styles' => array(), // no style variants
+            'requires_key' => false,
+            'attribution' => '&copy; OpenStreetMap contributors',
+        ),
+        'wikimedia' => array(
+            'label' => 'Wikimedia Maps',
+            'template' => 'https://maps.wikimedia.org/osm-intl/{z}/{x}/{y}.png',
+            'styles' => array(),
+            'requires_key' => false,
+            'attribution' => '&copy; OpenStreetMap contributors',
+        ),
+        'stamen' => array(
+            'label' => 'Stadia (Toner/Terrain/Watercolor) (requires API key)',
+            'template' => 'https://tiles.stadiamaps.com/tiles/{style}/{z}/{x}/{y}.png?api_key={key}',
+            'styles' => array('toner' => 'Toner', 'terrain' => 'Terrain', 'watercolor' => 'Watercolor'),
+            'requires_key' => true,
+            'attribution' => '&copy; Stamen Design &amp; Stadia Maps; Data &copy; OpenStreetMap contributors',
+        ),
+        'carto' => array(
+            'label' => 'CARTO (Positron / Voyager)',
+            'template' => 'https://{s}.basemaps.cartocdn.com/rastertiles/{style}/{z}/{x}/{y}{@2x}.png',
+            'styles' => array('voyager' => 'Voyager', 'positron' => 'Positron', 'dark_all' => 'Dark'),
+            'requires_key' => false,
+            'attribution' => '&copy; OpenStreetMap contributors &amp; CARTO',
+        ),
+        'thunderforest' => array(
+            'label' => 'Thunderforest (requires API key)',
+            'template' => 'https://tile.thunderforest.com/{style}/{z}/{x}/{y}.png?apikey={key}',
+            'styles' => array('cycle' => 'Cycle', 'transport' => 'Transport', 'landscape' => 'Landscape'),
+            'requires_key' => true,
+            'attribution' => '&copy; OpenStreetMap contributors',
+        ),
+        'maptiler' => array(
+            'label' => 'MapTiler Cloud (requires API key)',
+            'template' => 'https://api.maptiler.com/maps/{style}/256/{z}/{x}/{y}.png?key={key}',
+            'styles' => array('streets' => 'Streets', 'basic' => 'Basic', 'bright' => 'Bright'),
+            'requires_key' => true,
+            'attribution' => '&copy; OpenStreetMap contributors &amp; MapTiler',
+        ),
+        'mapbox' => array(
+            'label' => 'Mapbox (requires API key)',
+            'template' => 'https://api.mapbox.com/styles/v1/{style}/tiles/256/{z}/{x}/{y}@2x?access_token={key}',
+            'styles' => array('mapbox/streets-v11' => 'Streets', 'mapbox/light-v10' => 'Light'),
+            'requires_key' => true,
+            'attribution' => '&copy; OpenStreetMap contributors &amp; Mapbox',
+        ),
+    );
+}
+
+/**
+ * Render a small admin settings page for choosing tile provider, style and API key.
+ * If a richer admin settings class is present (legacy admin UI), we don't duplicate UI.
+ */
+if (is_admin()) {
+
+    add_action('admin_menu', 'dm_add_admin_settings_page');
+    add_action('admin_init', 'dm_register_admin_settings');
+
+    function dm_add_admin_settings_page() {
+        // Place under Appearance so site owners find map appearance settings with themes/widgets
+        add_theme_page(
+            'Discourse Murmurations',
+            'Discourse Murmurations',
+            'manage_options',
+            'discourse-murmurations',
+            'dm_render_admin_settings_page'
+        );
+    }
+
+    function dm_register_admin_settings() {
+        register_setting('discourse_murmurations_settings_group', 'discourse_murmurations_settings', array(
+            'type' => 'array',
+            'sanitize_callback' => 'dm_sanitize_settings',
+            'default' => array(),
+        ));
+    }
+
+    function dm_sanitize_settings($input) {
+        $out = get_option('discourse_murmurations_settings', array());
+        if (!is_array($input)) return $out;
+
+        if (isset($input['tile_provider'])) {
+            $providers = dm_get_tile_providers();
+            $prov = sanitize_text_field($input['tile_provider']);
+            if (! isset($providers[$prov])) {
+                // invalid provider - ignore change
+                $prov = $out['tile_provider'] ?? 'osm';
+            }
+            $out['tile_provider'] = $prov;
+        }
+
+        if (isset($input['tile_style'])) {
+            $out['tile_style'] = sanitize_text_field($input['tile_style']);
+        }
+
+        if (isset($input['tile_api_key'])) {
+            $out['tile_api_key'] = sanitize_text_field($input['tile_api_key']);
+        }
+
+        // keep other settings untouched
+        return $out;
+    }
+
+    function dm_render_admin_settings_page() {
+        if (! current_user_can('manage_options')) {
+            return;
+        }
+        $settings = get_option('discourse_murmurations_settings', array());
+        $providers = dm_get_tile_providers();
+        $current = $settings['tile_provider'] ?? 'osm';
+        $current_style = $settings['tile_style'] ?? '';
+        $current_key = $settings['tile_api_key'] ?? '';
+        // enqueue admin script for dynamic style dropdown if present
+        wp_enqueue_script('dm-admin');
+        wp_localize_script('dm-admin', 'dmTileProviders', $providers);
+        ?>
+        <div class="wrap">
+            <h1>Discourse Murmurations — Map Tiles</h1>
+            <form method="post" action="options.php">
+                <?php
+                settings_fields('discourse_murmurations_settings_group');
+                do_settings_sections('discourse_murmurations_settings_group');
+                ?>
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th scope="row"><label for="dm_tile_provider">Tile Provider</label></th>
+                        <td>
+                            <select id="dm_tile_provider" name="discourse_murmurations_settings[tile_provider]">
+                                <?php foreach ($providers as $key => $p): ?>
+                                    <option value="<?php echo esc_attr($key); ?>" <?php selected($current, $key); ?>><?php echo esc_html($p['label']); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <p class="description">Choose the tile provider used by the map embed. Some providers offer multiple styles.</p>
+                        </td>
+                    </tr>
+                    <tr id="dm_tile_style_row">
+                        <th scope="row"><label for="dm_tile_style">Tile Style</label></th>
+                        <td>
+                            <select id="dm_tile_style" name="discourse_murmurations_settings[tile_style]">
+                                <!-- options populated by JS -->
+                            </select>
+                            <p class="description">Style variant for the selected provider (if available).</p>
+                        </td>
+                    </tr>
+                    <tr id="dm_tile_key_row">
+                        <th scope="row"><label for="dm_tile_api_key">API Key / Token (optional)</label></th>
+                        <td>
+                            <input id="dm_tile_api_key" name="discourse_murmurations_settings[tile_api_key]" type="text" value="<?php echo esc_attr($current_key); ?>" class="regular-text" />
+                            <p class="description">Required for providers that need an API key (Thunderforest, MapTiler, Mapbox). Leave empty for providers that don't need a key.</p>
+                        </td>
+                    </tr>
+                </table>
+
+                <?php submit_button(); ?>
+            </form>
+            <script type="text/javascript">
+            (function(){
+                var providers = window.dmTileProviders || {};
+                var providerEl = document.getElementById('dm_tile_provider');
+                var styleEl = document.getElementById('dm_tile_style');
+                var keyRow = document.getElementById('dm_tile_key_row');
+                var styleRow = document.getElementById('dm_tile_style_row');
+
+                function populateStylesFor(providerKey, selected) {
+                    styleEl.innerHTML = '';
+                    var p = providers[providerKey] || {};
+                    var styles = p.styles || {};
+                    if (!styles || Object.keys(styles).length === 0) {
+                        // no styles available -> hide row
+                        styleRow.style.display = 'none';
+                        return;
+                    }
+                    styleRow.style.display = '';
+                    for (var k in styles) {
+                        var opt = document.createElement('option');
+                        opt.value = k;
+                        opt.text = styles[k];
+                        if (k === selected) opt.selected = true;
+                        styleEl.appendChild(opt);
+                    }
+                }
+
+                function updateKeyVisibility(providerKey) {
+                    var p = providers[providerKey] || {};
+                    if (p.requires_key) {
+                        keyRow.style.display = '';
+                    } else {
+                        keyRow.style.display = 'none';
+                    }
+                }
+
+                // initial population
+                var initial = providerEl.value;
+                populateStylesFor(initial, "<?php echo esc_js($current_style); ?>");
+                updateKeyVisibility(initial);
+
+                providerEl.addEventListener('change', function(e){
+                    populateStylesFor(e.target.value, '');
+                    updateKeyVisibility(e.target.value);
+                });
+            })();
+            </script>
+        </div>
+        <?php
+    }
+
+    // enqueue admin assets only for our page (dm-admin was registered earlier)
+    add_action('admin_enqueue_scripts', function($hook){
+        // When added via add_theme_page the page hook becomes 'appearance_page_<slug>'
+        if ($hook !== 'appearance_page_discourse-murmurations') return;
+        wp_enqueue_style('dm-admin-css');
+        wp_enqueue_script('dm-admin');
+    });
+}
+
+/**
+ * Ensure the frontend embed receives tile provider settings so the embed may
+ * select proper URL templates and API keys client-side.
+ */
+function dm_get_active_tile_config() {
+    $settings = get_option('discourse_murmurations_settings', array());
+    $providers = dm_get_tile_providers();
+    $provider = $settings['tile_provider'] ?? 'osm';
+    $style = $settings['tile_style'] ?? '';
+    $key = $settings['tile_api_key'] ?? '';
+
+    $tile = array(
+        'provider' => $provider,
+        'template' => $providers[$provider]['template'] ?? $providers['osm']['template'],
+        'style' => $style,
+        'key' => $key,
+        'attribution' => $providers[$provider]['attribution'] ?? '',
+    );
+
+    return $tile;
 }
 // Load the richer admin settings UI when available
 if (is_admin()) {
@@ -351,6 +599,10 @@ function dm_shortcode_murmurations_map($atts = array()) {
         'declusterZoom' => intval($atts['decluster_zoom']),
         'accentColor' => $accent,
     );
+
+    // inject tile provider config for client-side embed to use
+    $tile_conf = dm_get_active_tile_config();
+    $config['tileProvider'] = $tile_conf;
 
     $inline = 'window.dmMurmConfigs = window.dmMurmConfigs || []; window.dmMurmConfigs.push(' . wp_json_encode($config) . ');';
     wp_add_inline_script('dm-embed', $inline, 'before');

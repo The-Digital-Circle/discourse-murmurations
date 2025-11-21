@@ -12,7 +12,38 @@
         function onReady(){
             if (typeof L === 'undefined') { return setTimeout(onReady, 100); }
             var map = L.map(id).setView([20,0], zoom);
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+            // Configure tile provider from inline config when available
+            try {
+                var tpl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+                var attr = '&copy; OpenStreetMap contributors';
+                var opts = { maxZoom: 19 };
+                if (cfg && cfg.tileProvider) {
+                    var tp = cfg.tileProvider;
+                    if (tp.template) {
+                        tpl = String(tp.template);
+                        // substitute simple placeholders
+                        try { if (tp.style) tpl = tpl.replace('{style}', encodeURIComponent(tp.style)); } catch(e){}
+                        try { if (tp.key) tpl = tpl.replace('{key}', encodeURIComponent(tp.key)); } catch(e){}
+                        // handle common retina/@2x placeholders by removing them from the template
+                        // and adjusting tileSize/zoomOffset so Leaflet requests correct tiles
+                        if (tpl.indexOf('{@2x}') !== -1 || tpl.indexOf('@2x') !== -1) {
+                            tpl = tpl.replace('{@2x}', '').replace('@2x', '');
+                            // Many providers using @2x expect 512px tiles; adjust zoomOffset so tiles line up
+                            opts.tileSize = 512;
+                            opts.zoomOffset = -1;
+                        }
+                    }
+                    if (tp.attribution) attr = tp.attribution;
+                    // if template uses {s} provide common subdomains
+                    if (tpl.indexOf('{s}') !== -1) opts.subdomains = ['a','b','c','d'];
+                    // allow provider to supply explicit tile options (e.g., maxZoom, tileSize)
+                    try { if (tp.options && typeof tp.options === 'object') { Object.keys(tp.options).forEach(function(k){ opts[k]=tp.options[k]; }); } } catch(e){}
+                }
+                L.tileLayer(tpl, Object.assign({ attribution: attr }, opts)).addTo(map);
+            } catch (e) {
+                // fallback to OSM
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+            }
 
             // Snap to integer pixels
             (function(){

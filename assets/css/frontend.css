@@ -2,9 +2,12 @@
 
 /* Smooth scaling on hover for both image-based and div-based markers */
 .leaflet-marker-icon.dm-marker-icon,
-.dm-div-icon {
+.leaflet-marker-icon.dm-marker-icon img,
+.dm-div-icon,
+.dm-div-icon svg {
   transition: transform 120ms ease, filter 120ms ease;
   transform-origin: 50% 100%; /* scale from the bottom (pin tip) */
+  pointer-events: auto !important;
 }
 
 /* Targeted popup width overrides to prevent theme rules from making
@@ -28,7 +31,9 @@
 }
 
 .leaflet-marker-icon.dm-marker-icon:hover,
-.dm-div-icon:hover {
+.leaflet-marker-icon.dm-marker-icon:hover img,
+.dm-div-icon:hover,
+.dm-div-icon:hover svg {
   transform: scale(1.10);
   z-index: 9999 !important;
   filter: drop-shadow(0 4px 8px rgba(0,0,0,0.18));
@@ -49,6 +54,21 @@
   align-items: center;
   justify-content: center;
   pointer-events: auto;
+}
+
+/* Make cluster icons animate and show the same hover treatment as individual markers */
+.dm-cluster-icon,
+.dm-cluster-icon .dm-cluster-count {
+  transition: transform 120ms ease, filter 120ms ease;
+  /* Match pin transform origin so clusters scale from the bottom (pin tip) too */
+  transform-origin: 50% 100%;
+}
+
+.dm-cluster-icon:hover,
+.dm-cluster-icon:hover .dm-cluster-count {
+  transform: scale(1.10);
+  z-index: 9999 !important;
+  filter: drop-shadow(0 4px 8px rgba(0,0,0,0.18));
 }
 
 .dm-cluster-icon .dm-cluster-count {

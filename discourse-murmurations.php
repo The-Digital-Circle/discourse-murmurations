@@ -222,8 +222,8 @@ if (is_admin()) {
                         <th scope="row"><label for="dm_marker_style">Marker Style</label></th>
                         <td>
                             <select id="dm_marker_style" name="discourse_murmurations_settings[marker_style]">
-                                <option value="default" <?php selected(($settings['marker_style'] ?? '') === 'default'); ?>>Default</option>
-                                <option value="watercolour" <?php selected(($settings['marker_style'] ?? '') === 'watercolour'); ?>>Watercolour</option>
+                                <option value="default" <?php selected($settings['marker_style'] ?? '', 'default'); ?>>Default</option>
+                                <option value="watercolour" <?php selected($settings['marker_style'] ?? '', 'watercolour'); ?>>Watercolour</option>
                             </select>
                             <p class="description">Choose marker and cluster visuals; "Watercolour" uses softer shapes that match watercolor basemaps.</p>
                         </td>
@@ -621,13 +621,26 @@ function dm_shortcode_murmurations_map($atts = array()) {
         'clusterThreshold' => intval($atts['cluster_threshold']),
         'declusterZoom' => intval($atts['decluster_zoom']),
         'accentColor' => $accent,
-        // Marker style controls marker/cluster shapes; 'default' preserves existing look
-        'markerStyle' => $settings['marker_style'] ?? 'default',
     );
 
     // inject tile provider config for client-side embed to use
     $tile_conf = dm_get_active_tile_config();
     $config['tileProvider'] = $tile_conf;
+
+    // Determine markerStyle: prefer explicit admin setting, otherwise auto-select
+    // a watercolour marker style when using Stamen Watercolor tiles for a better match.
+    $marker_setting = $settings['marker_style'] ?? '';
+    if (empty($marker_setting)) {
+        $marker_default = 'default';
+        if (!empty($tile_conf['provider']) && $tile_conf['provider'] === 'stamen') {
+            $style_slug = $settings['tile_style'] ?? ($tile_conf['style'] ?? '');
+            if (in_array(strtolower($style_slug), array('watercolor','watercolour','watercolor'))) {
+                $marker_default = 'watercolour';
+            }
+        }
+        $marker_setting = $marker_default;
+    }
+    $config['markerStyle'] = $marker_setting;
 
     $inline = 'window.dmMurmConfigs = window.dmMurmConfigs || []; window.dmMurmConfigs.push(' . wp_json_encode($config) . ');';
     wp_add_inline_script('dm-embed', $inline, 'before');

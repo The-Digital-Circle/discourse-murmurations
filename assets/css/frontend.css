@@ -102,6 +102,53 @@
   box-shadow:0 1px 2px rgba(0,0,0,0.15);
 }
 
+/* Watercolour-styled popups: applied when a popup has the class dm-popup--watercolour
+   (the embed script adds this class via the Leaflet popup `className` option). */
+.leaflet-popup.dm-popup--watercolour .leaflet-popup-content-wrapper {
+  background: linear-gradient(180deg,#fffdf8 0%,#fbf6ef 100%);
+  border: 1px solid rgba(0,0,0,0.06);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+  color: #222;
+  padding: 0.2rem 0.4rem; /* small padding on wrapper; inner content uses its own spacing */
+}
+
+.leaflet-popup.dm-popup--watercolour .leaflet-popup-content {
+  /* Ensure inner content text inherits the wrapper color and spacing looks good */
+  color: inherit;
+  padding: 8px 10px !important;
+}
+
+/* Style the triangular tip to be softer and mix with the paper background */
+.leaflet-popup.dm-popup--watercolour .leaflet-popup-tip {
+  /* Use the same soft gradient as the wrapper; fallback to a light paper color */
+  background: linear-gradient(180deg, var(--dm-popup-top, #fffdf8) 0%, var(--dm-popup-bottom, #fbf6ef) 100%);
+  /* border that blends with the wrapper border */
+  border-left: 1px solid var(--dm-popup-border, rgba(0,0,0,0.06));
+  border-top: 1px solid var(--dm-popup-border, rgba(0,0,0,0.06));
+  box-shadow: 0 6px 16px rgba(0,0,0,0.08);
+  /* Slight vertical offset so the tip sits comfortably with rounded corners */
+  transform: translateY(1px) rotate(45deg);
+}
+
+.leaflet-popup.dm-popup--watercolour .leaflet-popup-tip-container {
+  filter: drop-shadow(0 2px 6px rgba(0,0,0,0.06));
+}
+
+/* Buttons inside watercolour popups should use the accent-derived tints */
+.leaflet-popup.dm-popup--watercolour .dm-profile-btn {
+  background: var(--dm-popup-button-bg, rgba(102,187,106,0.14));
+  color: var(--dm-popup-button-color, #1b1b1b);
+  border: 1px solid var(--dm-popup-button-border, #66bb6a);
+  box-shadow: none;
+}
+
+.leaflet-popup.dm-popup--watercolour .dm-website-link {
+  background: rgba(0,0,0,0.06);
+  color: var(--dm-popup-button-color, #1b1b1b);
+  border: 1px solid rgba(0,0,0,0.06);
+}
+
 /* Remove the default focus/outline that browsers draw (e.g. when Alt is pressed) around
    marker icons. Keep interactions via hover/aria intact but avoid the ugly black box. */
 .leaflet-marker-icon:focus,

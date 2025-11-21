@@ -69,6 +69,31 @@
                 // (e.g., Stamen raster tiles are incomplete above zoom 16).
                 try { opts.maxZoom = 16; } catch (e) {}
                 L.tileLayer(tpl, Object.assign({ attribution: attr }, opts)).addTo(map);
+
+                // When popups open, set CSS variables on the Leaflet popup wrapper so
+                // we can style the outer wrapper and tip based on the configured accent color.
+                map.on && map.on('popupopen', function(e){
+                    try {
+                        var el = e && e.popup && e.popup.getElement ? e.popup.getElement() : null;
+                        if (!el) return;
+                        var accent = (cfg && cfg.accentColor) ? cfg.accentColor : '#66bb6a';
+                        var rgb = _hexToRgb(accent) || { r: 102, g: 187, b: 106 };
+                        var top = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.06)';
+                        var bottom = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.02)';
+                        var border = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.12)';
+                        var buttonBg = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.14)';
+                        var buttonBorder = accent;
+                        // set CSS custom properties on the popup wrapper element
+                        try {
+                            el.style.setProperty('--dm-popup-top', top);
+                            el.style.setProperty('--dm-popup-bottom', bottom);
+                            el.style.setProperty('--dm-popup-border', border);
+                            el.style.setProperty('--dm-popup-button-bg', buttonBg);
+                            el.style.setProperty('--dm-popup-button-border', buttonBorder);
+                            el.style.setProperty('--dm-popup-button-color', '#1b1b1b');
+                        } catch (e) {}
+                    } catch (e) {}
+                });
             } catch (e) {
                 // fallback to OSM
                 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
@@ -142,6 +167,9 @@
                 var markersData = [];
                 var sameGroups = {};
 
+                // Marker style from config: 'default' or 'watercolour'
+                var markerStyle = (cfg && cfg.markerStyle) ? String(cfg.markerStyle) : 'default';
+
                 // (No-op placeholder kept for compatibility.)
 
                 // small color helpers: convert hex -> rgb and darken a hex color by percent
@@ -172,6 +200,17 @@
                     // Build popup DOM safely (use DOM APIs to avoid XSS from JSON content)
                     var popupEl = document.createElement('div');
                     popupEl.style.maxWidth = '520px';
+                    // If using watercolour marker style, give popups a softer, paper-like appearance
+                    if (markerStyle === 'watercolour') {
+                        try {
+                            popupEl.style.background = 'linear-gradient(180deg,#fffdf8 0%,#fbf6ef 100%)';
+                            popupEl.style.border = '1px solid rgba(0,0,0,0.06)';
+                            popupEl.style.borderRadius = '10px';
+                            popupEl.style.padding = '10px';
+                            popupEl.style.boxShadow = '0 10px 30px rgba(0,0,0,0.12)';
+                            popupEl.style.color = '#222';
+                        } catch (e) {}
+                    }
 
                     // Top row: name (bold) and optional location
                     var topRow = document.createElement('div');
@@ -205,6 +244,10 @@
                         var profile = item.profile_url || (item.url || '');
                         var profileUrl = safeUrl(profile ? profile.replace(/\/+$/, '') : '');
 
+                        // helper for soft rgba background when using watercolour style
+                        var accentRgba = null;
+                        try { var _rgb = _hexToRgb(accent); if (_rgb) accentRgba = 'rgba(' + _rgb.r + ',' + _rgb.g + ',' + _rgb.b + ',0.14)'; } catch(e){}
+
                         if (profileUrl) {
                             var aProfile = document.createElement('a');
                             aProfile.className = 'dm-profile-btn';
@@ -212,7 +255,13 @@
                             aProfile.target = '_blank';
                             aProfile.rel = 'noopener';
                             aProfile.style.cssText = 'display:inline-block;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px;margin-right:8px;';
-                            aProfile.style.background = 'linear-gradient(180deg,' + accent + ' 0%,' + accentDark + ' 100%)';
+                            if (markerStyle === 'watercolour' && accentRgba) {
+                                aProfile.style.background = accentRgba;
+                                aProfile.style.color = '#1b1b1b';
+                                aProfile.style.border = '1px solid ' + accent;
+                            } else {
+                                aProfile.style.background = 'linear-gradient(180deg,' + accent + ' 0%,' + accentDark + ' 100%)';
+                            }
                             aProfile.textContent = 'View profile';
                             buttonsContainer.appendChild(aProfile);
                         }
@@ -223,7 +272,14 @@
                             aWebsite.href = website;
                             aWebsite.target = '_blank';
                             aWebsite.rel = 'noopener';
-                            aWebsite.style.cssText = 'display:inline-block;background:#1976d2;color:#fff;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px';
+                            aWebsite.style.cssText = 'display:inline-block;padding:6px 10px;border-radius:4px;text-decoration:none;font-size:13px';
+                            if (markerStyle === 'watercolour' && accentRgba) {
+                                aWebsite.style.background = 'rgba(0,0,0,0.06)';
+                                aWebsite.style.color = '#1b1b1b';
+                                aWebsite.style.border = '1px solid rgba(0,0,0,0.06)';
+                            } else {
+                                aWebsite.style.cssText += 'background:#1976d2;color:#fff;';
+                            }
                             aWebsite.textContent = 'Website';
                             buttonsContainer.appendChild(aWebsite);
                         }
@@ -356,7 +412,11 @@
                     var marker = L.marker([lat, lon], {icon: markerIcon}).addTo(map);
                     try {
                         // Bind popup without a close button; users can click outside to dismiss.
-                        marker.bindPopup(popupEl, { closeButton: false });
+                        // Add a className so we can style the Leaflet popup wrapper/tip
+                        // for different marker styles (e.g., watercolour).
+                        var popupClass = 'dm-popup';
+                        try { if (markerStyle === 'watercolour') popupClass += ' dm-popup--watercolour'; } catch(e){}
+                        marker.bindPopup(popupEl, { closeButton: false, className: popupClass });
                     } catch (e) {
                         // fallback to empty string without close button
                         try { marker.bindPopup('', { closeButton: false }); } catch (e) {}

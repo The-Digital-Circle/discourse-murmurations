@@ -386,6 +386,20 @@ add_shortcode('discourse_murmurations_map', 'dm_shortcode_murmurations_map');
 // Legacy shortcode name kept for backwards compatibility
 add_shortcode('murmurations_map', 'dm_shortcode_murmurations_map');
 
+// Initialize cron scheduler so automatic updates are scheduled.
+// We create an instance early and call init on the 'init' action so that
+// schedules are registered and events are created (this mirrors the
+// original bootstrap behavior and ensures "Next Update" is populated).
+$cron_file = DM_PLUGIN_DIR . 'includes/class-cron-scheduler.php';
+if (file_exists($cron_file)) {
+    require_once $cron_file;
+    if (class_exists('DiscourseMurmurations_Cron_Scheduler')) {
+        $dm_cron_scheduler = new DiscourseMurmurations_Cron_Scheduler();
+        // Schedule the events once WP has fully initialized
+        add_action('init', array($dm_cron_scheduler, 'init'));
+    }
+}
+
 /**
  * Backwards-compatible accessor for older admin code that expects a
  * discourse_murmurations() function returning a plugin-like object with

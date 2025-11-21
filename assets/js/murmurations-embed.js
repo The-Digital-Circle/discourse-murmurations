@@ -82,6 +82,8 @@
                 var markersData = [];
                 var sameGroups = {};
 
+                // (No-op placeholder kept for compatibility.)
+
                 // small color helpers: convert hex -> rgb and darken a hex color by percent
                 function _hexToRgb(hex){
                     if (!hex) return null;

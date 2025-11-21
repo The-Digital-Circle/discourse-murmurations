@@ -195,17 +195,6 @@ discourse-murmurations/
 - `murmurations_user_filter`: Filter individual users
 - `murmurations_geocode_location`: Modify geocoding behavior
 
-## Changelog
-
-### 1.0.0
-- Initial release
-- Discourse API integration
-- Geocoding with OpenStreetMap
-- Murmurations JSON generation
-- WordPress admin interface
-- REST API endpoints
-- Automatic scheduling
-
 ## License
 
 GPLv3

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.3
+ * Version: 1.0.4
  */
 
 if (!defined('ABSPATH')) {
@@ -311,7 +311,7 @@ function dm_shortcode_murmurations_map($atts = array()) {
         'width' => '85%',
         'height' => '500px',
         'cluster_threshold' => 8,
-        'decluster_zoom' => 12,
+        'decluster_zoom' => 7,
         'map_id' => 'dm-murm-map',
         // Allow controlling the wrapper max-width. Use 'none' to omit max-width.
         'max_width' => '1100px',

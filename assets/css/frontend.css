@@ -7,6 +7,26 @@
   transform-origin: 50% 100%; /* scale from the bottom (pin tip) */
 }
 
+/* Targeted popup width overrides to prevent theme rules from making
+   popups too narrow for long names. Keep selectors specific to Leaflet
+   popups and conservative in size to avoid breaking small screens. */
+.leaflet-container .leaflet-popup-content-wrapper,
+.leaflet-container .leaflet-popup-content {
+  /* Allow reasonable growth but cap so it doesn't become huge on very wide viewports */
+  max-width: min(90vw, 640px) !important;
+  /* Ensure a sensible minimum so names don't wrap into multiple short lines */
+  min-width: 220px !important;
+  box-sizing: border-box !important;
+}
+
+.leaflet-container .leaflet-popup-content .dm-popup-title {
+  /* Allow title to use the available width and wrap naturally */
+  display: block !important;
+  max-width: 100% !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
 .leaflet-marker-icon.dm-marker-icon:hover,
 .dm-div-icon:hover {
   transform: scale(1.10);

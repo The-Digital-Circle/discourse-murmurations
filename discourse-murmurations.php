@@ -70,8 +70,13 @@ function dm_get_tile_providers() {
             'attribution' => '&copy; OpenStreetMap contributors',
         ),
         'stamen' => array(
-            'label' => 'Stadia (Toner/Terrain/Watercolor) (requires API key)',
-            'template' => 'https://tiles.stadiamaps.com/tiles/{style}/{z}/{x}/{y}.png?api_key={key}',
+            'label' => 'Stadia (Stamen Toner/Terrain/Watercolor) (requires API key)',
+            // Stadia Maps uses style slugs like `stamen_watercolor` and serves raster tiles as JPG up to zoom 16.
+            // Use the documented raster endpoint and include api_key as a query parameter so customers
+            // who keep keys in the plugin can supply them.
+            'template' => 'https://tiles.stadiamaps.com/tiles/stamen_{style}/{z}/{x}/{y}.jpg?api_key={key}',
+            // Map admin-visible style keys to user-friendly labels. Note the provider expects slugs like 'watercolor',
+            // which we prefix in the template above (stamen_{style}).
             'styles' => array('toner' => 'Toner', 'terrain' => 'Terrain', 'watercolor' => 'Watercolor'),
             'requires_key' => true,
             'attribution' => '&copy; Stamen Design &amp; Stadia Maps; Data &copy; OpenStreetMap contributors',
@@ -283,6 +288,10 @@ function dm_get_active_tile_config() {
     $provider = $settings['tile_provider'] ?? 'osm';
     $style = $settings['tile_style'] ?? '';
     $key = $settings['tile_api_key'] ?? '';
+    // Older admin UI stores the tile API key in a separate non-autoload option; prefer that when present
+    if (empty($key)) {
+        $key = get_option('discourse_murmurations_tile_api_key', '');
+    }
 
     $tile = array(
         'provider' => $provider,

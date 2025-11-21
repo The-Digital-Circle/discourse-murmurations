@@ -22,8 +22,23 @@
                     if (tp.template) {
                         tpl = String(tp.template);
                         // substitute simple placeholders
-                        try { if (tp.style) tpl = tpl.replace('{style}', encodeURIComponent(tp.style)); } catch(e){}
-                        try { if (tp.key) tpl = tpl.replace('{key}', encodeURIComponent(tp.key)); } catch(e){}
+                        try { if (tp.style) tpl = tpl.replace(/\{style\}/g, encodeURIComponent(tp.style)); } catch(e){}
+                        // key handling: if provider requires a key but none supplied, fallback or strip
+                        try {
+                            if (tp.key && String(tp.key).length) {
+                                tpl = tpl.replace(/\{key\}/g, encodeURIComponent(tp.key));
+                            } else {
+                                if (tp.requires_key) {
+                                    // provider requires a key but none provided — fall back to OSM and warn
+                                    console.warn('dm: tile provider "' + (tp.label || tpl) + '" requires an API key but none is configured; falling back to OpenStreetMap.');
+                                    tpl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+                                    attr = '&copy; OpenStreetMap contributors';
+                                } else {
+                                    // remove placeholder so Leaflet won't throw
+                                    tpl = tpl.replace(/\{key\}/g, '');
+                                }
+                            }
+                        } catch(e){}
                         // handle common retina/@2x placeholders by removing them from the template
                         // and adjusting tileSize/zoomOffset so Leaflet requests correct tiles
                         if (tpl.indexOf('{@2x}') !== -1 || tpl.indexOf('@2x') !== -1) {
@@ -36,9 +51,23 @@
                     if (tp.attribution) attr = tp.attribution;
                     // if template uses {s} provide common subdomains
                     if (tpl.indexOf('{s}') !== -1) opts.subdomains = ['a','b','c','d'];
+                    // Request tiles using CORS so responses are non-opaque when the provider allows it.
+                    // Use the actual page origin for logging; Leaflet/image crossOrigin accepts 'anonymous'
+                    try {
+                        if (typeof window !== 'undefined' && window.location) {
+                            // prefer anonymous CORS request so browser sends Origin/Referer which tile providers use for domain whitelisting
+                            if (opts.crossOrigin === undefined) opts.crossOrigin = 'anonymous';
+                            // Ensure Referer contains the origin only; this helps providers that whitelist domains
+                            if (opts.referrerPolicy === undefined) opts.referrerPolicy = 'origin';
+                            console.debug && console.debug('dm: tile CORS', { crossOrigin: opts.crossOrigin, referrerPolicy: opts.referrerPolicy, origin: window.location.origin });
+                        }
+                    } catch (e) {}
                     // allow provider to supply explicit tile options (e.g., maxZoom, tileSize)
                     try { if (tp.options && typeof tp.options === 'object') { Object.keys(tp.options).forEach(function(k){ opts[k]=tp.options[k]; }); } } catch(e){}
                 }
+                // Enforce a conservative maximum zoom to avoid requesting missing tiles
+                // (e.g., Stamen raster tiles are incomplete above zoom 16).
+                try { opts.maxZoom = 16; } catch (e) {}
                 L.tileLayer(tpl, Object.assign({ attribution: attr }, opts)).addTo(map);
             } catch (e) {
                 // fallback to OSM

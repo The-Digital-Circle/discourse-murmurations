@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.7
+ * Version: 1.0.8
  */
 
 if (!defined('ABSPATH')) {
@@ -17,7 +17,7 @@ define('DM_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('DISCOURSE_MURMURATIONS_PLUGIN_FILE', __FILE__);
 define('DISCOURSE_MURMURATIONS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('DISCOURSE_MURMURATIONS_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('DISCOURSE_MURMURATIONS_VERSION', '1.0.7');
+define('DISCOURSE_MURMURATIONS_VERSION', '1.0.8');
 
 function dm_register_assets() {
     // Register Leaflet (prefer vendored local copy if present, otherwise fall back to CDN)

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Discourse Murmurations
  * Description: Put discourse members on the map with Murmurations embeds.
- * Version: 1.0.4
+ * Version: 1.0.5
  */
 
 if (!defined('ABSPATH')) {
@@ -20,8 +20,24 @@ define('DISCOURSE_MURMURATIONS_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('DISCOURSE_MURMURATIONS_VERSION', '1.0.1');
 
 function dm_register_assets() {
-    wp_register_style('dm-frontend', DM_PLUGIN_URL . 'assets/css/frontend.css', array(), '1.0');
-    wp_register_script('dm-embed', DM_PLUGIN_URL . 'assets/js/murmurations-embed.js', array(), '1.0', true);
+    // Register Leaflet (prefer vendored local copy if present, otherwise fall back to CDN)
+    $vendor_js = DM_PLUGIN_DIR . 'assets/vendor/leaflet/leaflet.js';
+    $vendor_css = DM_PLUGIN_DIR . 'assets/vendor/leaflet/leaflet.css';
+    if (file_exists($vendor_js) && file_exists($vendor_css)) {
+        $leaflet_js_url = DM_PLUGIN_URL . 'assets/vendor/leaflet/leaflet.js';
+        $leaflet_css_url = DM_PLUGIN_URL . 'assets/vendor/leaflet/leaflet.css';
+    } else {
+        // Conservative CDN fallback pinned to a known compatible version
+        $leaflet_js_url = 'https://unpkg.com/leaflet@1.9.3/dist/leaflet.js';
+        $leaflet_css_url = 'https://unpkg.com/leaflet@1.9.3/dist/leaflet.css';
+    }
+    wp_register_style('leaflet-css', $leaflet_css_url, array(), '1.9.3');
+    wp_register_script('leaflet-js', $leaflet_js_url, array(), '1.9.3', true);
+
+    // Register plugin frontend assets and ensure style/script ordering so Leaflet
+    // is available when the embed script runs.
+    wp_register_style('dm-frontend', DM_PLUGIN_URL . 'assets/css/frontend.css', array('leaflet-css'), '1.0');
+    wp_register_script('dm-embed', DM_PLUGIN_URL . 'assets/js/murmurations-embed.js', array('leaflet-js'), '1.0', true);
 }
 add_action('init', 'dm_register_assets');
 

@@ -162,6 +162,10 @@ if (is_admin()) {
             $out['tile_api_key'] = sanitize_text_field($input['tile_api_key']);
         }
 
+        if (isset($input['marker_style'])) {
+            $out['marker_style'] = sanitize_text_field($input['marker_style']);
+        }
+
         // keep other settings untouched
         return $out;
     }
@@ -212,6 +216,16 @@ if (is_admin()) {
                         <td>
                             <input id="dm_tile_api_key" name="discourse_murmurations_settings[tile_api_key]" type="text" value="<?php echo esc_attr($current_key); ?>" class="regular-text" />
                             <p class="description">Required for providers that need an API key (Thunderforest, MapTiler, Mapbox). Leave empty for providers that don't need a key.</p>
+                        </td>
+                    </tr>
+                    <tr id="dm_marker_style_row">
+                        <th scope="row"><label for="dm_marker_style">Marker Style</label></th>
+                        <td>
+                            <select id="dm_marker_style" name="discourse_murmurations_settings[marker_style]">
+                                <option value="default" <?php selected(($settings['marker_style'] ?? '') === 'default'); ?>>Default</option>
+                                <option value="watercolour" <?php selected(($settings['marker_style'] ?? '') === 'watercolour'); ?>>Watercolour</option>
+                            </select>
+                            <p class="description">Choose marker and cluster visuals; "Watercolour" uses softer shapes that match watercolor basemaps.</p>
                         </td>
                     </tr>
                 </table>
@@ -607,6 +621,8 @@ function dm_shortcode_murmurations_map($atts = array()) {
         'clusterThreshold' => intval($atts['cluster_threshold']),
         'declusterZoom' => intval($atts['decluster_zoom']),
         'accentColor' => $accent,
+        // Marker style controls marker/cluster shapes; 'default' preserves existing look
+        'markerStyle' => $settings['marker_style'] ?? 'default',
     );
 
     // inject tile provider config for client-side embed to use

@@ -268,6 +268,7 @@
                     }
 
                     var markerIcon = dmIconFallback;
+                    var markerStyle = (cfg && cfg.markerStyle) ? String(cfg.markerStyle) : 'default';
                     try {
                         if (item.avatar_url) {
                             var uid = 'dm' + Math.random().toString(36).substr(2,6);
@@ -296,10 +297,27 @@
                                 defs.appendChild(grad); defs.appendChild(clip);
                                 svgEl.appendChild(defs);
 
-                                var path = document.createElementNS(svgNS, 'path');
-                                path.setAttribute('d', 'M36 0C22 0 10 12 10 26c0 18 22 46 26 52 4-6 26-34 26-52C62 12 50 0 36 0z');
-                                path.setAttribute('fill', 'url(#g' + uid + ')');
-                                svgEl.appendChild(path);
+                                if (markerStyle === 'watercolour') {
+                                    // Softer watercolour-like blob shape
+                                    var path = document.createElementNS(svgNS, 'path');
+                                    path.setAttribute('d', 'M36 2c-9 0-18 6-22 13-4 7-2 16 2 24 4 8 14 20 20 26 6-6 16-18 20-26 4-8 6-17 2-24-4-7-13-13-22-13z');
+                                    path.setAttribute('fill', 'url(#g' + uid + ')');
+                                    path.setAttribute('opacity', '0.95');
+                                    svgEl.appendChild(path);
+                                    // subtle paper edge
+                                    var edge = document.createElementNS(svgNS, 'path');
+                                    edge.setAttribute('d', 'M36 2c-9 0-18 6-22 13-4 7-2 16 2 24 4 8 14 20 20 26 6-6 16-18 20-26 4-8 6-17 2-24-4-7-13-13-22-13z');
+                                    edge.setAttribute('fill', 'none');
+                                    edge.setAttribute('stroke', 'rgba(255,255,255,0.85)');
+                                    edge.setAttribute('stroke-width', '2');
+                                    edge.setAttribute('stroke-linejoin', 'round');
+                                    svgEl.appendChild(edge);
+                                } else {
+                                    var path = document.createElementNS(svgNS, 'path');
+                                    path.setAttribute('d', 'M36 0C22 0 10 12 10 26c0 18 22 46 26 52 4-6 26-34 26-52C62 12 50 0 36 0z');
+                                    path.setAttribute('fill', 'url(#g' + uid + ')');
+                                    svgEl.appendChild(path);
+                                }
 
                                 var imgEl = document.createElementNS(svgNS, 'image');
                                 if (avatar) {
@@ -312,10 +330,18 @@
                                 imgEl.setAttribute('clip-path', 'url(#cp' + uid + ')');
                                 svgEl.appendChild(imgEl);
 
-                                var circ = document.createElementNS(svgNS, 'circle');
-                                circ.setAttribute('cx', '36'); circ.setAttribute('cy', '26'); circ.setAttribute('r', '18');
-                                circ.setAttribute('fill', 'none'); circ.setAttribute('stroke', 'rgba(255,255,255,0.95)'); circ.setAttribute('stroke-width', '2');
-                                svgEl.appendChild(circ);
+                                if (markerStyle === 'watercolour') {
+                                    // soft white halo
+                                    var halo = document.createElementNS(svgNS, 'ellipse');
+                                    halo.setAttribute('cx', '36'); halo.setAttribute('cy', '26'); halo.setAttribute('rx', '18'); halo.setAttribute('ry', '18');
+                                    halo.setAttribute('fill', 'none'); halo.setAttribute('stroke', 'rgba(255,255,255,0.9)'); halo.setAttribute('stroke-width', '2');
+                                    svgEl.appendChild(halo);
+                                } else {
+                                    var circ = document.createElementNS(svgNS, 'circle');
+                                    circ.setAttribute('cx', '36'); circ.setAttribute('cy', '26'); circ.setAttribute('r', '18');
+                                    circ.setAttribute('fill', 'none'); circ.setAttribute('stroke', 'rgba(255,255,255,0.95)'); circ.setAttribute('stroke-width', '2');
+                                    svgEl.appendChild(circ);
+                                }
 
                                 var svgHtml = (new XMLSerializer()).serializeToString(svgEl);
                                 markerIcon = L.divIcon({ className: 'dm-div-icon', html: svgHtml, iconSize: [48,64], iconAnchor: [24,56], popupAnchor: [0,-60] });
@@ -448,8 +474,16 @@
                             // Match the marker green gradient used elsewhere for consistent styling
                             var clusterAccent = (cfg && cfg.accentColor) ? cfg.accentColor : '#66bb6a';
                             var clusterDark = _darkenHex(clusterAccent,25);
-                            var badgeStyle = 'display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:linear-gradient(180deg,' + clusterAccent + ' 0%,' + clusterDark + ' 100%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,0.4);line-height:1;';
-                            var ci = L.divIcon({ className: 'dm-cluster-icon', html: '<div class="dm-cluster-count" style="' + badgeStyle + '">' + members.length + '</div>', iconSize: [40,40], iconAnchor: [20,20] });
+                            var clusterStyleMode = (cfg && cfg.markerStyle) ? String(cfg.markerStyle) : 'default';
+                            var ci = null;
+                            if (clusterStyleMode === 'watercolour') {
+                                // Watercolour-style cluster: softer, slightly irregular badge
+                                var wcStyle = 'display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 30% 30%,' + clusterAccent + ' 0%,' + clusterDark + ' 70%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 6px 18px rgba(0,0,0,0.25);line-height:1;border:3px solid rgba(255,255,255,0.9);transform:translateY(-2px);';
+                                ci = L.divIcon({ className: 'dm-cluster-icon dm-cluster-watercolour', html: '<div class="dm-cluster-count" style="' + wcStyle + '">' + members.length + '</div>', iconSize: [48,48], iconAnchor: [24,24] });
+                            } else {
+                                var badgeStyle = 'display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:linear-gradient(180deg,' + clusterAccent + ' 0%,' + clusterDark + ' 100%);color:#fff;font-weight:700;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,0.4);line-height:1;';
+                                ci = L.divIcon({ className: 'dm-cluster-icon', html: '<div class="dm-cluster-count" style="' + badgeStyle + '">' + members.length + '</div>', iconSize: [40,40], iconAnchor: [20,20] });
+                            }
 
                             var clusterMarker = L.marker(centLatLng,{icon:ci}).addTo(map);
                             clusterMarker._dm_members = members;

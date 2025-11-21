@@ -375,6 +375,8 @@ class DiscourseMurmurations_Admin_Settings {
 
     // Appearance
     $sanitized['accent_color'] = sanitize_hex_color($input['accent_color'] ?? '#66bb6a');
+    // Marker style: default or watercolour
+    $sanitized['marker_style'] = sanitize_text_field($input['marker_style'] ?? 'default');
 
         // Tile provider settings
         $providers = function_exists('dm_get_tile_providers') ? dm_get_tile_providers() : array();
@@ -498,6 +500,7 @@ class DiscourseMurmurations_Admin_Settings {
                     <h2><?php _e('Appearance', 'discourse-murmurations'); ?></h2>
                     <table class="form-table">
                         <?php $this->render_field_row(__('Accent Color', 'discourse-murmurations'), array($this, 'accent_color_callback')); ?>
+                        <?php $this->render_field_row(__('Marker Style', 'discourse-murmurations'), array($this, 'marker_style_callback')); ?>
                         <?php $this->render_field_row(__('Tile Provider', 'discourse-murmurations'), array($this, 'tile_provider_callback')); ?>
                         <?php $this->render_field_row(__('Tile Style', 'discourse-murmurations'), array($this, 'tile_style_callback')); ?>
                         <?php $this->render_field_row(__('Tile API Key', 'discourse-murmurations'), array($this, 'tile_api_key_callback')); ?>
@@ -633,6 +636,22 @@ class DiscourseMurmurations_Admin_Settings {
         $value = $options['accent_color'] ?? '#66bb6a';
         echo '<input type="text" name="' . $this->option_name . '[accent_color]" value="' . esc_attr($value) . '" class="dm-color-field" data-default-color="#66bb6a">';
         echo '<p class="description">' . __('Primary accent color used for cluster badges and action buttons.', 'discourse-murmurations') . '</p>';
+    }
+
+    /**
+     * Marker style select callback
+     */
+    public function marker_style_callback() {
+        $options = get_option($this->option_name);
+        $value = $options['marker_style'] ?? 'default';
+        $name = $this->option_name . '[marker_style]';
+        $choices = array('default' => __('Default', 'discourse-murmurations'), 'watercolour' => __('Watercolour', 'discourse-murmurations'));
+        echo '<select name="' . esc_attr($name) . '">';
+        foreach ($choices as $k => $label) {
+            echo '<option value="' . esc_attr($k) . '" ' . selected($value, $k, false) . '>' . esc_html($label) . '</option>';
+        }
+        echo '</select>';
+        echo '<p class="description">' . __('Choose an alternate marker/cluster style. "Watercolour" gives softer shapes that match watercolor basemaps; highlight color is still respected.', 'discourse-murmurations') . '</p>';
     }
 
     /**

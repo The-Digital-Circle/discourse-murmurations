@@ -184,7 +184,18 @@ class DiscourseMurmurations_Generator {
             }
         }
 
-        return $users;
+        // Deduplicate users by ID or username to handle any edge cases where duplicates exist in DB
+        $deduped = array();
+        $seen_ids = array();
+        foreach ($users as $u) {
+            $id = $u['id'] ?? $u['username'] ?? null;
+            if ($id && !in_array($id, $seen_ids)) {
+                $seen_ids[] = $id;
+                $deduped[] = $u;
+            }
+        }
+
+        return $deduped;
     }
 
     /**

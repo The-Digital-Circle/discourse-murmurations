@@ -45,7 +45,7 @@ class DiscourseMurmurations_API {
      */
     public function get_users($limit = 100) {
         $all_users = array();
-        $seen_usernames = array();
+        $seen_user_ids = array();
         $page = 0;
         $max_pages = 10; // Prevent infinite loops
 
@@ -60,12 +60,13 @@ class DiscourseMurmurations_API {
             $has_duplicates = false;
 
             foreach ($users as $user) {
-                if (in_array($user['username'], $seen_usernames)) {
+                $user_id = $user['id'] ?? null;
+                if (!$user_id || in_array($user_id, $seen_user_ids)) {
                     $has_duplicates = true;
-                    break;
+                    continue; // Skip duplicates
                 }
 
-                $seen_usernames[] = $user['username'];
+                $seen_user_ids[] = $user_id;
                 $new_users[] = $user;
 
                 if (count($all_users) + count($new_users) >= $limit) {
